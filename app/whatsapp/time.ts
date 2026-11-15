@@ -46,6 +46,10 @@ export function zonedTimeToUtc(date: string, hour: number, minute: number, timeZ
 export const todayIn = (timeZone: string, now = new Date()) =>
   new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 
+/** "Nov 16, 2026, 2:30 PM" in the given zone (for records, where the year matters). */
+export const formatDateTime = (iso: string | Date, timeZone: string) =>
+  new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(iso));
+
 /** "Nov 16, 2:30 PM" in the given zone. */
 export const formatWhen = (iso: string | Date, timeZone: string) =>
   new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(iso));
