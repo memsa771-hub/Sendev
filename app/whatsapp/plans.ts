@@ -26,7 +26,7 @@ export const FEATURE_LABEL: Record<Feature, string> = {
   otp: "Risk-based OTP verification",
   campaigns: "Broadcast campaigns",
   audit: "Compliance audit export",
-  analytics: "Advanced Analytics (product, city and courier, radar comparison)",
+  analytics: "Advanced Analytics (product and city, radar comparison)",
   ai: "AI Command (ask your store, weekly WhatsApp digest)",
 };
 

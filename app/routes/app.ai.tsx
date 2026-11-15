@@ -11,7 +11,7 @@ import { getSettings, updateSettings } from "../whatsapp/settings.server";
 import { normalizePhone } from "../whatsapp/logic";
 import { Empty, val, useT } from "../components/admin";
 
-const CHIPS = ["How are COD confirmations doing this month?", "Which courier should I watch?", "Compare cart recovery with last month"];
+const CHIPS = ["How are COD confirmations doing this month?", "Which cities order the most?", "Compare cart recovery with last month"];
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
@@ -95,7 +95,7 @@ export default function AiCommand() {
           <s-stack direction="inline" gap="small">
             {CHIPS.map((c) => <s-button key={c} variant="tertiary" onClick={() => { setQ(c); send("ask", { question: c }); }}>{c}</s-button>)}
           </s-stack>
-          <s-text-field label="Your question" labelAccessibilityVisibility="exclusive" placeholder="Ask about COD, couriers, carts or campaigns" value={q} onInput={(e) => setQ(val(e))} />
+          <s-text-field label="Your question" labelAccessibilityVisibility="exclusive" placeholder="Ask about COD, cities, carts or campaigns" value={q} onInput={(e) => setQ(val(e))} />
           <s-stack direction="inline" justifyContent="end"><s-button variant="primary" loading={busy} disabled={!q.trim()} onClick={() => send("ask", { question: q })}>Ask</s-button></s-stack>
           {res?.kind === "answer" && (
             <s-box padding="base" background="subdued" borderRadius="base">

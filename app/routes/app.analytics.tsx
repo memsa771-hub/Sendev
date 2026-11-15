@@ -3,7 +3,7 @@ import { useLoaderData, useNavigate } from "react-router";
 import { authenticate } from "../shopify.server";
 import { planOf } from "../whatsapp/plans.server";
 import { PLAN_FEATURES } from "../whatsapp/plans";
-import { campaignPerformance, cartRecovery, codOutcomes, courierPerformance, optIns, whatsappFunnel } from "../whatsapp/analytics.server";
+import { campaignPerformance, cartRecovery, codOutcomes, optIns, topCities, whatsappFunnel } from "../whatsapp/analytics.server";
 import { storeReports } from "../whatsapp/storeReports.server";
 import { displayMoney } from "../whatsapp/display.server";
 import { getSettings } from "../whatsapp/settings.server";
@@ -16,13 +16,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const tab = new URL(request.url).searchParams.get("tab") ?? "whatsapp";
   const days = [7, 30, 60].includes(Number(new URL(request.url).searchParams.get("days"))) ? Number(new URL(request.url).searchParams.get("days")) : 30;
   if (!PLAN_FEATURES[await planOf(shop)].includes("analytics")) return { locked: true as const };
-  const [funnel, previous, cod, cart, opt, campaigns, logistics] = await Promise.all([
-    whatsappFunnel(shop, days), whatsappFunnel(shop, days, days), codOutcomes(shop, days), cartRecovery(shop, days), optIns(shop, days), campaignPerformance(shop, days), courierPerformance(shop, days),
+  const [funnel, previous, cod, cart, opt, campaigns, cities] = await Promise.all([
+    whatsappFunnel(shop, days), whatsappFunnel(shop, days, days), codOutcomes(shop, days), cartRecovery(shop, days), optIns(shop, days), campaignPerformance(shop, days), topCities(shop, days),
   ]);
   const store = ["sales", "customers", "products"].includes(tab) ? await storeReports(admin, shop, days) : null;
   const s = await getSettings(shop);
   const revenueText = await displayMoney(cart.revenueRecovered, cart.currency, s.displayCurrency, `${cart.currency} ${cart.revenueRecovered.toLocaleString()}`);
-  return { locked: false as const, tab, days, funnel, previous, cod, cart, opt, campaigns, logistics, store, revenueText };
+  return { locked: false as const, tab, days, funnel, previous, cod, cart, opt, campaigns, cities, store, revenueText };
 };
 
 type Store = Awaited<ReturnType<typeof storeReports>>;
@@ -177,7 +177,7 @@ export default function Analytics() {
       <s-page heading={t("Analytics")}>
         <s-section>
           <AdminEmpty heading="Advanced Analytics is on the Business plan" action={<s-button slot="primary-action" variant="primary" href="/app/settings/plan">View plans</s-button>}>
-            See WhatsApp delivery, COD outcomes, cart recovery, courier performance and sales reports in one place.
+            See WhatsApp delivery, COD outcomes, cart recovery, top cities and sales reports in one place.
           </AdminEmpty>
         </s-section>
       </s-page>
@@ -236,14 +236,9 @@ export default function Analytics() {
                 <Rows head={["Campaign", "Sent", "Delivered", "Read"]} numeric={[1, 2, 3]} rows={d.campaigns.map((c) => [c.name, c.sent, c.delivered, c.read])} />
               </Card>
               <Card title="Top cities" sub="Orders by city" pad>
-                {d.logistics.topCities.length ? <Bars rows={d.logistics.topCities.map((c) => ({ label: c.city, value: c.orders }))} /> : <Empty title="No data yet" />}
+                {d.cities.length ? <Bars rows={d.cities.map((c) => ({ label: c.city, value: c.orders }))} /> : <Empty title="No data yet" />}
               </Card>
             </div>
-
-            <Card title="Couriers" sub="Shipping performance">
-              <Rows head={["Courier", "Shipments", "Delivered", "Average days"]} numeric={[1, 2, 3]}
-                rows={d.logistics.couriers.map((c) => [c.courier, c.shipments, `${c.deliveredRate}%`, c.avgTransitDays ?? "—"])} />
-            </Card>
           </>
         )}
       </Mfs>
