@@ -192,6 +192,36 @@ export async function flushQueue(shop?: string) {
   return { flushed: count, left };
 }
 
+/** Message statuses that can be sent again from the Message log. */
+export const RESENDABLE = ["sent", "delivered", "read", "failed"];
+
+/**
+ * Message log "Resend": puts finished messages back in the queue (one row per order and type, so the
+ * same row is reused, as COD reminders do). Skips messages still pending, cancelled ones, COD messages
+ * the customer already answered, features switched off, and marketing to customers who opted out.
+ */
+export async function resendMessages(shop: string, ids: string[]): Promise<{ resent: number; skipped: number; reason: string | null }> {
+  const unique = [...new Set(ids)].slice(0, 500);
+  const blocked = await sendingBlocked(shop);
+  if (blocked) return { resent: 0, skipped: unique.length, reason: blocked };
+  const settings = await getSettings(shop);
+  const rows = await db.message.findMany({ where: { shop, id: { in: unique } } });
+  let resent = 0;
+  for (const m of rows) {
+    if (!RESENDABLE.includes(m.status) || m.reply || featureBlocked(settings, m.priority)) continue;
+    if (m.priority >= PRIORITY.cart) {
+      const consent = await db.consentLog.findFirst({ where: { shop, phone: m.toPhone }, orderBy: { createdAt: "desc" } });
+      if (consent?.event === "opt_out") continue;
+    }
+    const { count } = await db.message.updateMany({
+      where: { id: m.id, status: m.status }, // skip if it changed meanwhile
+      data: { status: "queued", wamid: null, attempts: 0, lastError: null, availableAt: new Date() },
+    });
+    resent += count;
+  }
+  return { resent, skipped: unique.length - resent, reason: null };
+}
+
 let running = false;
 
 /** Sends everything that is due, in priority order. Safe to call often. */
