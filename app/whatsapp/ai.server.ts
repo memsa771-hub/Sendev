@@ -2,7 +2,7 @@
 // The model has no way to choose a shop: every tool runs with the shop from the signed-in session.
 import Anthropic from "@anthropic-ai/sdk";
 import db from "../db.server";
-import { campaignPerformance, cartRecovery, codOutcomes, optIns, topCities, whatsappFunnel } from "./analytics.server";
+import { byMessageType, campaignPerformance, cartRecovery, codOutcomes, optIns, topCities, whatsappFunnel } from "./analytics.server";
 import { decrypt } from "./crypto.server";
 
 const MODEL = "claude-haiku-5-5"; // the client's spec uses Haiku for this feature
@@ -28,6 +28,7 @@ const TOOLS: Anthropic.Tool[] = [
   { name: "get_cart_recovery", description: "Abandoned carts, carts messaged, carts recovered, recovery rate and revenue recovered.", input_schema: windowSchema },
   { name: "get_opt_ins", description: "WhatsApp opt-ins, opt-outs and opt-in rate.", input_schema: windowSchema },
   { name: "get_top_cities", description: "The 10 cities with the most shipped orders.", input_schema: windowSchema },
+  { name: "get_message_types", description: "Per message type (order confirmation, COD verification, shipping, cart recovery, campaigns, other): sent, delivery rate, read rate, failed, and COD reply rate.", input_schema: windowSchema },
   {
     name: "search_campaign_performance",
     description: "Sent, delivered, read and failed counts per broadcast campaign. Optionally filter by name.",
@@ -51,6 +52,7 @@ async function runTool(shop: string, name: string, input: Record<string, unknown
     case "get_cart_recovery": return cartRecovery(shop, d);
     case "get_opt_ins": return optIns(shop, d);
     case "get_top_cities": return topCities(shop, d);
+    case "get_message_types": return byMessageType(shop, d);
     case "search_campaign_performance": return campaignPerformance(shop, d, typeof input.name === "string" ? input.name : undefined);
     case "compare_periods": {
       const fn = input.metric === "cod" ? codOutcomes : input.metric === "cart" ? cartRecovery : whatsappFunnel;

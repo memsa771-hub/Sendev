@@ -19,6 +19,47 @@ export async function whatsappFunnel(shop: string, days: number, offsetDays = 0)
   return { sent, delivered: n(["delivered", "read"]), read: n(["read"]), failed: n(["failed"]), deliveryRate: pct(n(["delivered", "read"]), sent), readRate: pct(n(["read"]), sent), byCategory };
 }
 
+/** Message-type groups shown in Analytics, in display order. */
+export const MESSAGE_GROUPS = [
+  ["confirmation", "Order confirmation"],
+  ["cod", "COD verification"],
+  ["shipping", "Shipping & delivery"],
+  ["cart", "Cart recovery"],
+  ["campaign", "Campaigns"],
+  ["other", "Other (reviews, follow-ups, digest)"],
+] as const;
+type MessageGroup = (typeof MESSAGE_GROUPS)[number][0];
+
+export function messageGroup(type: string): MessageGroup {
+  if (type === "order_confirmation") return "confirmation";
+  if (type === "cod_order_verification") return "cod";
+  if (["order_shipped", "order_out_for_delivery", "order_delivered", "delivery_delay"].includes(type)) return "shipping";
+  if (type.startsWith("cart_")) return "cart";
+  if (type.startsWith("campaign:")) return "campaign";
+  return "other";
+}
+
+/** Sent, delivered, read, failed and replied per message type, with rates over messages that reached Meta. */
+export async function byMessageType(shop: string, days: number, offsetDays = 0) {
+  const where = { shop, createdAt: range(days, offsetDays) };
+  const [rows, replies] = await Promise.all([
+    db.message.groupBy({ by: ["type", "status"], where, _count: true }),
+    db.message.groupBy({ by: ["type"], where: { ...where, reply: { not: null } }, _count: true }),
+  ]);
+  return MESSAGE_GROUPS.map(([key, label]) => {
+    const mine = rows.filter((r) => messageGroup(r.type) === key);
+    const n = (st: string[]) => mine.filter((r) => st.includes(r.status)).reduce((a, r) => a + r._count, 0);
+    const sent = n(REACHED);
+    const replied = replies.filter((r) => messageGroup(r.type) === key).reduce((a, r) => a + r._count, 0);
+    return {
+      key, label, sent, failed: n(["failed"]),
+      deliveryRate: pct(n(["delivered", "read"]), sent), readRate: pct(n(["read"]), sent),
+      // Only COD verification records a button reply on the message itself.
+      replyRate: key === "cod" ? pct(replied, sent) : null,
+    };
+  });
+}
+
 export async function codOutcomes(shop: string, days: number, offsetDays = 0) {
   const rows = await db.message.findMany({
     where: { shop, type: "cod_order_verification", createdAt: range(days, offsetDays) },

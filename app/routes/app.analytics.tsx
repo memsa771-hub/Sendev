@@ -3,7 +3,7 @@ import { useLoaderData, useNavigate } from "react-router";
 import { authenticate } from "../shopify.server";
 import { planOf } from "../whatsapp/plans.server";
 import { PLAN_FEATURES } from "../whatsapp/plans";
-import { campaignPerformance, cartRecovery, codOutcomes, optIns, topCities, whatsappFunnel } from "../whatsapp/analytics.server";
+import { byMessageType, campaignPerformance, cartRecovery, codOutcomes, optIns, topCities, whatsappFunnel } from "../whatsapp/analytics.server";
 import { storeReports } from "../whatsapp/storeReports.server";
 import { displayMoney } from "../whatsapp/display.server";
 import { getSettings } from "../whatsapp/settings.server";
@@ -16,13 +16,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const tab = new URL(request.url).searchParams.get("tab") ?? "whatsapp";
   const days = [7, 30, 60].includes(Number(new URL(request.url).searchParams.get("days"))) ? Number(new URL(request.url).searchParams.get("days")) : 30;
   if (!PLAN_FEATURES[await planOf(shop)].includes("analytics")) return { locked: true as const };
-  const [funnel, previous, cod, cart, opt, campaigns, cities] = await Promise.all([
+  const [funnel, previous, cod, cart, opt, campaigns, cities, types, prevTypes] = await Promise.all([
     whatsappFunnel(shop, days), whatsappFunnel(shop, days, days), codOutcomes(shop, days), cartRecovery(shop, days), optIns(shop, days), campaignPerformance(shop, days), topCities(shop, days),
+    byMessageType(shop, days), byMessageType(shop, days, days),
   ]);
   const store = ["sales", "customers", "products"].includes(tab) ? await storeReports(admin, shop, days) : null;
   const s = await getSettings(shop);
   const revenueText = await displayMoney(cart.revenueRecovered, cart.currency, s.displayCurrency, `${cart.currency} ${cart.revenueRecovered.toLocaleString()}`);
-  return { locked: false as const, tab, days, funnel, previous, cod, cart, opt, campaigns, cities, store, revenueText };
+  return { locked: false as const, tab, days, funnel, previous, cod, cart, opt, campaigns, cities, types, prevTypes, store, revenueText };
 };
 
 type Store = Awaited<ReturnType<typeof storeReports>>;
@@ -209,6 +210,17 @@ export default function Analytics() {
               <Kpi label="Read" value={`${d.funnel.readRate}%`} detail={`was ${d.previous.readRate}%`} />
               <Kpi label="Failed" value={d.funnel.failed.toLocaleString()} detail={d.funnel.sent ? `${Math.round((d.funnel.failed / d.funnel.sent) * 1000) / 10}% not delivered` : "No messages"} />
             </Kpis>
+
+            <Card title="By message type" sub={`Last ${d.days} days · rates are of messages that reached WhatsApp`}>
+              <Rows head={["Message type", "Sent", `vs previous ${d.days} days`, "Delivered", "Read", "Replied", "Failed"]} numeric={[1, 2, 3, 4, 5, 6]}
+                rows={d.types.filter((r, i) => r.sent || r.failed || d.prevTypes[i].sent).map((r) => {
+                  const before = d.prevTypes.find((p) => p.key === r.key)?.sent ?? 0;
+                  return [
+                    r.label, r.sent.toLocaleString(), before ? `${r.sent >= before ? "+" : ""}${Math.round(((r.sent - before) / before) * 100)}%` : "—",
+                    `${r.deliveryRate}%`, `${r.readRate}%`, r.replyRate === null ? "—" : `${r.replyRate}%`, r.failed.toLocaleString(),
+                  ];
+                })} />
+            </Card>
 
             <div className="grid g2e">
               <Card title="Cash on delivery" sub={`${d.cod.total.toLocaleString()} COD orders · ${d.cod.waiting} waiting for a reply`} pad>
