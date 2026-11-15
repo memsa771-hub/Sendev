@@ -22,8 +22,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     .filter((t) => t.status === "APPROVED" && new Set(t.components?.find((c) => c.type === "BODY")?.text?.match(/\{\{\d+\}\}/g) ?? []).size <= 3 && !t.components?.some((c) => c.type === "HEADER" && c.format !== "TEXT"))
     .map((t) => ({ key: `${t.name}|${t.language}`, label: `${t.name} (${t.language})` }));
   return {
-    s: { ruleVip: s.ruleVip, vipAmount: String(s.vipAmount), ruleCourierDelay: s.ruleCourierDelay },
-    built: { codReminders: s.retries > 0, retries: s.retries, wait: s.retryWaitHours, cart1: s.cartStep1, cart2: s.cartStep2 },
+    s: {
+      ruleVip: s.ruleVip, vipAmount: String(s.vipAmount), ruleCourierDelay: s.ruleCourierDelay,
+      confirmEnabled: s.confirmEnabled, codReminders: s.retries > 0, cartStep1: s.cartStep1, cartStep2: s.cartStep2, cartStep3: s.cartStep3, reviewEnabled: s.reviewEnabled,
+    },
+    built: { retries: s.retries, wait: s.retryWaitHours, cart3Hours: s.cartStep3Hours, reviewDays: s.reviewDelayDays },
     rules: rules.map((r) => ({ id: r.id, name: r.name, trigger: r.trigger, field: r.field, op: r.op, value: r.value, action: r.action, template: r.template, tag: r.tag, active: r.active, lastError: r.lastError })),
     templates,
     locked: !(await hasFeature(shop, "automations")),
@@ -37,7 +40,13 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (b.intent === "standard") {
     const amount = Number(b.vipAmount);
     if (!(amount > 0)) return { ok: false, message: "Enter an order value above 0" };
-    await updateSettings(shop, { ruleVip: Boolean(b.ruleVip), vipAmount: amount, ruleCourierDelay: Boolean(b.ruleCourierDelay) });
+    const cur = await getSettings(shop);
+    await updateSettings(shop, {
+      ruleVip: Boolean(b.ruleVip), vipAmount: amount, ruleCourierDelay: Boolean(b.ruleCourierDelay),
+      confirmEnabled: Boolean(b.confirmEnabled), cartStep1: Boolean(b.cartStep1), cartStep2: Boolean(b.cartStep2), cartStep3: Boolean(b.cartStep3), reviewEnabled: Boolean(b.reviewEnabled),
+      // Reminders are a count: off is 0, turning them back on restores one reminder.
+      retries: b.codReminders ? Math.max(cur.retries, 1) : 0,
+    });
     return { ok: true, message: "Automation saved" };
   }
   if (b.intent === "toggle") {
@@ -92,22 +101,33 @@ export default function Automations() {
       {locked && <LockedBanner feature="Automation rules" plan="Basic" />}
       <s-section heading="Standard rules">
         <s-stack gap="base">
-          <Standard title="Order placed → send confirmation" detail="Core rule. It can't be turned off here."><s-badge tone="success">Always on</s-badge></Standard>
-          <s-divider />
-          <Standard title="COD with no reply → send a reminder" detail={built.codReminders ? `${built.retries} reminder(s), every ${built.wait} hours` : "Reminders are off"}>
-            <s-button href="/app/settings/reminders">Edit</s-button>
-          </Standard>
-          <s-divider />
-          <Standard title="Cart abandoned 1 hour → reminder" detail={built.cart1 ? "On" : "Off"}><s-button href="/app/cart">Edit</s-button></Standard>
-          <s-divider />
-          <Standard title="Cart abandoned 24 hours → reminder with discount" detail={built.cart2 ? "On" : "Off"}><s-button href="/app/cart">Edit</s-button></Standard>
+          <s-paragraph color="subdued">Message automations are on by default. Turn off any you don&apos;t want.</s-paragraph>
+          {(
+            [
+              ["confirmEnabled", "Order placed → send confirmation", "Every new order gets a WhatsApp confirmation. Off means no order messages at all.", "/app/cod"],
+              ["codReminders", "COD with no reply → send a reminder", `${Math.max(built.retries, 1)} reminder(s), every ${built.wait} hours`, "/app/settings/reminders"],
+              ["cartStep1", "Cart abandoned 1 hour → reminder", "A plain nudge, no discount.", "/app/cart"],
+              ["cartStep2", "Cart abandoned 24 hours → reminder with discount", "Single-use discount code for this customer.", "/app/cart"],
+              ["cartStep3", `Cart abandoned ${built.cart3Hours} hours → final reminder`, "Last reminder with a bigger discount.", "/app/cart"],
+              ["reviewEnabled", "Order delivered → ask for a review", `${built.reviewDays} days after delivery.`, "/app/settings/reviews"],
+              ["ruleCourierDelay", "Courier reports a delay → notify the customer", "Sent when Shopify gets a delayed tracking event.", null],
+            ] as const
+          ).map(([key, title, detail, href], i) => (
+            <s-stack key={key} gap="base">
+              {i > 0 && <s-divider />}
+              <Standard title={title} detail={detail}>
+                <s-stack direction="inline" gap="base" alignItems="center">
+                  {href && <s-button variant="tertiary" href={href}>Settings</s-button>}
+                  <s-switch label={title} labelAccessibilityVisibility="exclusive" checked={s[key]} onChange={(e) => post({ intent: "standard", ...s, [key]: checked(e) })} />
+                </s-stack>
+              </Standard>
+            </s-stack>
+          ))}
           <s-divider />
           <s-switch label="High-value order → tag VIP" details="VIP orders go first when delivery priority is High." checked={s.ruleVip} onChange={(e) => post({ intent: "standard", ...s, ruleVip: checked(e) })} />
           {s.ruleVip && (
             <s-number-field label="Order value above" value={s.vipAmount} min={1} onChange={(e) => post({ intent: "standard", ...s, vipAmount: val(e) })} />
           )}
-          <s-divider />
-          <s-switch label="Courier reports a delay → notify the customer" checked={s.ruleCourierDelay} onChange={(e) => post({ intent: "standard", ...s, ruleCourierDelay: checked(e) })} />
         </s-stack>
       </s-section>
 

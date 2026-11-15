@@ -60,7 +60,7 @@ model ShopSettings {
   // Cart recovery: 3 reminder steps (1h, 24h, 48h); steps 2 and 3 carry a discount code
   cartStep1        Boolean @default(true)
   cartStep2        Boolean @default(true)
-  cartStep3        Boolean @default(false)
+  cartStep3        Boolean @default(true)
   cartDiscount2    Int     @default(10)    // percent
   cartDiscount3    Int     @default(15)
   // Self-service menu sent when a customer messages the store
@@ -70,7 +70,7 @@ model ShopSettings {
   language         String  @default("en")  // template language sent to customers
   codOtpHighRisk   Boolean @default(false) // risky COD orders must enter a WhatsApp code
   payLinkOffer     Boolean @default(false) // offer a pay-now link after COD confirmation
-  reviewEnabled    Boolean @default(false)
+  reviewEnabled    Boolean @default(true)
   reviewDelayDays  Int     @default(3)
   reviewUrl        String?
   crossSell        Boolean @default(false)
@@ -90,7 +90,7 @@ model ShopSettings {
   deliveryPriority String  @default("normal")   // high | normal | cost
   ruleVip          Boolean @default(false)
   vipAmount        Float   @default(150)
-  ruleCourierDelay Boolean @default(false)
+  ruleCourierDelay Boolean @default(true)
   uiLocale         String  @default("en")
   displayCurrency  String  @default("")
   flowIds          String  @default("{}") // Meta Flow ids: tracking, returns, address
