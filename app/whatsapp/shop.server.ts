@@ -1,0 +1,44 @@
+const cache = new Map<string, string>();
+
+type Admin = { graphql: (query: string) => Promise<Response> } | undefined;
+
+/** Store name shown in messages, e.g. "MFS-DEV". Falls back to the shop domain. */
+export async function getShopName(shop: string, admin: Admin): Promise<string> {
+  const hit = cache.get(shop);
+  if (hit) return hit;
+  try {
+    const res = await admin?.graphql(`#graphql
+      query ShopName { shop { name } }`);
+    const json = (await res?.json()) as { data?: { shop?: { name?: string } } } | undefined;
+    const name = json?.data?.shop?.name;
+    if (name) {
+      cache.set(shop, name);
+      return name;
+    }
+  } catch (e) {
+    console.error("[shop] name lookup failed", e);
+  }
+  return shop.replace(".myshopify.com", "");
+}
+
+const planCache = new Map<string, { plus: boolean; dev: boolean }>();
+
+/** Shopify Plus / development store: checkout UI extensions (the opt-in checkbox) only render there. */
+export async function getShopPlan(shop: string, admin: Admin): Promise<{ plus: boolean; dev: boolean }> {
+  const hit = planCache.get(shop);
+  if (hit) return hit;
+  try {
+    const res = await admin?.graphql(`#graphql
+      query ShopPlan { shop { plan { shopifyPlus partnerDevelopment } } }`);
+    const json = (await res?.json()) as { data?: { shop?: { plan?: { shopifyPlus?: boolean; partnerDevelopment?: boolean } } } } | undefined;
+    const p = json?.data?.shop?.plan;
+    if (p) {
+      const v = { plus: Boolean(p.shopifyPlus), dev: Boolean(p.partnerDevelopment) };
+      planCache.set(shop, v);
+      return v;
+    }
+  } catch (e) {
+    console.error("[shop] plan lookup failed", e);
+  }
+  return { plus: false, dev: false };
+}

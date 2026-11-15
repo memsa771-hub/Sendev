@@ -1,0 +1,15 @@
+/* WhatsApp phone preview: the only custom-styled element; everything else is Polaris. */
+.wa-phone{max-width:340px;margin:0 auto;border-radius:28px;padding:7px;background:#1c1f1e;box-shadow:0 12px 32px -16px rgba(0,0,0,.45)}
+.wa-in{border-radius:22px;overflow:hidden;background:#efeae2}
+.wa-h{background:#008069;color:#fff;display:flex;align-items:center;gap:10px;padding:12px 14px;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.wa-av{width:30px;height:30px;border-radius:50%;background:#dfe5e7;color:#54656f;display:grid;place-items:center;font-size:11px;font-weight:600}
+.wa-n{font-size:13.5px;font-weight:600}
+.wa-s{font-size:11px;opacity:.85}
+.wa-b{padding:14px 10px 16px;display:flex;flex-direction:column;gap:8px;min-height:180px;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.wa-msg{align-self:flex-start;max-width:88%;display:flex;flex-direction:column;gap:2px}
+.wa-msg.out{align-self:flex-end}
+.wa-bub{background:#fff;border-radius:8px;padding:7px 9px 5px;font-size:13px;line-height:1.42;color:#111b21;box-shadow:0 1px .5px rgba(11,20,26,.13);white-space:pre-line;overflow-wrap:anywhere}
+.wa-msg.out .wa-bub{background:#d9fdd3}
+.wa-tm{font-size:10.5px;color:#667781;text-align:end;margin-top:2px}
+.wa-btn{background:#fff;border-radius:8px;text-align:center;font-size:13px;font-weight:500;color:#027eb5;padding:8px;box-shadow:0 1px .5px rgba(11,20,26,.13)}
+.wa-note{align-self:center;font-size:11px;background:#fff5c4;color:#54656f;padding:4px 9px;border-radius:7px;text-align:center}

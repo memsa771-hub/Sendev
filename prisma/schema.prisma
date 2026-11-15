@@ -1,0 +1,404 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Note that some adapters may set a maximum length for the String type by default, please ensure your strings are long
+// enough when changing adapters.
+// See https://www.prisma.io/docs/orm/reference/prisma-schema-reference#string for more information
+datasource db {
+  provider = "sqlite"
+  url      = "file:dev.sqlite"
+}
+
+model Session {
+  id            String    @id
+  shop          String
+  state         String
+  isOnline      Boolean   @default(false)
+  scope         String?
+  expires       DateTime?
+  accessToken   String
+  userId        BigInt?
+  firstName     String?
+  lastName      String?
+  email         String?
+  accountOwner  Boolean   @default(false)
+  locale        String?
+  collaborator  Boolean?  @default(false)
+  emailVerified Boolean?  @default(false)
+  refreshToken        String?
+  refreshTokenExpires DateTime?
+}
+
+// One WhatsApp Business number per shop. Filled by Embedded Signup later;
+// until then the app falls back to the WHATSAPP_* values in .env.
+model WabaConnection {
+  shop          String   @id
+  wabaId        String
+  phoneNumberId String   @unique
+  accessToken   String
+  displayName   String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+// Per-shop settings (Confirmation & COD, Message delivery, Color scheme, Setup).
+model ShopSettings {
+  shop             String  @id
+  confirmEnabled   Boolean @default(true)  // send any confirmation at all
+  codVerify        Boolean @default(true)  // COD orders get Yes/No buttons
+  cancelOnNo       Boolean @default(true)  // "No, cancel" reply cancels the order in Shopify
+  cancelAfterHours Int     @default(24)    // no reply → tag WA-No-Reply + cancel; 0 = never
+  retries          Int     @default(1)     // reminders before giving up
+  retryWaitHours   Int     @default(6)
+  scheme           String  @default("teal")
+  setupDone        String  @default("[]")  // JSON array of finished setup step indexes
+  setupDismissed   Boolean @default(false) // Home setup guide hidden by the merchant
+  // Cart recovery: 3 reminder steps (1h, 24h, 48h); steps 2 and 3 carry a discount code
+  cartStep1        Boolean @default(true)
+  cartStep2        Boolean @default(true)
+  cartStep3        Boolean @default(false)
+  cartDiscount2    Int     @default(10)    // percent
+  cartDiscount3    Int     @default(15)
+  // Self-service menu sent when a customer messages the store
+  ssTracking       Boolean @default(true)
+  ssReturns        Boolean @default(true)
+  ssAddress        Boolean @default(false)
+  language         String  @default("en")  // template language sent to customers
+  codOtpHighRisk   Boolean @default(false) // risky COD orders must enter a WhatsApp code
+  payLinkOffer     Boolean @default(false) // offer a pay-now link after COD confirmation
+  reviewEnabled    Boolean @default(false)
+  reviewDelayDays  Int     @default(3)
+  reviewUrl        String?
+  crossSell        Boolean @default(false)
+  ssReorder        Boolean @default(true)
+  ownerPhone       String? // weekly AI digest goes here
+  planOverride     String? // ops console; beats Shopify billing
+  opsTags          String  @default("[]")
+  opsNotes         String?
+  cartStep3Hours   Int     @default(48)    // per-shop override (ops console)
+  // Ops console kill switches: override the merchant's own toggles
+  killConfirm      Boolean @default(false)
+  killCart         Boolean @default(false)
+  killCampaigns    Boolean @default(false)
+  killSelfService  Boolean @default(false)
+  killAi           Boolean @default(false)
+  messageStyle     String  @default("friendly") // friendly | professional | concise
+  deliveryPriority String  @default("normal")   // high | normal | cost
+  ruleVip          Boolean @default(false)
+  vipAmount        Float   @default(150)
+  ruleCourierDelay Boolean @default(false)
+  uiLocale         String  @default("en")
+  displayCurrency  String  @default("")
+  flowIds          String  @default("{}") // Meta Flow ids: tracking, returns, address
+  excludeTestOrders Boolean @default(true)  // analytics data filters
+  excludeCancelled  Boolean @default(true)
+  salesMeasure      String  @default("total") // total (incl. tax and shipping) | net
+  suspended        Boolean @default(false) // all sending paused, app shows a suspended page
+  updatedAt        DateTime @updatedAt
+}
+
+// Send queue and message log in one table (spec: "message_queue").
+// priority: 0 = confirmation/COD, 1 = shipping, 2 = cart, 3 = campaigns.
+// A row with dependsOnId is not sent until that row has been sent.
+model Message {
+  id           String    @id @default(cuid())
+  shop         String
+  orderId      String?   // Shopify GID, e.g. gid://shopify/Order/123
+  orderName    String?   // e.g. #1001
+  type         String    // order_confirmation | cod_verification | order_shipped
+  priority     Int
+  dependsOnId  String?
+  toPhone      String    // E.164 digits, no "+"
+  customerName String?
+  templateName String
+  language     String
+  params       String    // JSON array of body parameters
+  buttonPayloads String? // JSON array, one payload per quick-reply button
+  status       String    @default("queued") // queued|processing|sent|delivered|read|failed|cancelled
+  wamid        String?   @unique
+  attempts     Int       @default(0)
+  lastError    String?
+  reply        String?   // confirm | cancel | change | no_reply
+  remindersSent Int      @default(0)
+  repliedAt    DateTime?
+  availableAt  DateTime  @default(now())
+  createdAt    DateTime  @default(now())
+  sentAt       DateTime?
+  campaignId   String?
+  riskCheck    Boolean   @default(false) // decide OTP vs buttons just before sending
+  locale       String? // customer language from the order
+  city         String?
+
+  @@unique([shop, orderId, type])
+  @@index([status, priority, availableAt])
+  @@index([shop, createdAt])
+}
+
+
+// Abandoned checkouts we track for cart recovery (source of truth: Shopify's abandonedCheckouts).
+model Checkout {
+  id           String    @id // Shopify AbandonedCheckout GID
+  shop         String
+  customerId   String?
+  customerName String?
+  phone        String?
+  total        Float
+  currency     String
+  url          String
+  abandonedAt  DateTime
+  stepsDone    Int       @default(0) // reminder steps handled (sent or skipped)
+  messagesSent Int       @default(0)
+  lastCode     String?
+  items        String? // short cart description
+  status       String    @default("open") // open | recovered | completed | lost | skipped
+  completedAt  DateTime?
+
+  @@index([shop, abandonedAt])
+}
+
+// Broadcasts to a Shopify customer segment.
+model Campaign {
+  id           String   @id @default(cuid())
+  shop         String
+  name         String
+  segmentId    String
+  segmentName  String
+  templateName String
+  language     String
+  hasName      Boolean  @default(false) // template's {{1}} = first name
+  sendAt       DateTime
+  status       String   @default("scheduled") // scheduled | sending | sent | cancelled | failed
+  recipients   Int      @default(0)
+  revenue      Float    @default(0)
+  error        String?
+  createdAt    DateTime @default(now())
+
+  @@index([status, sendAt])
+}
+
+// Per-customer chat state for the self-service menu.
+model Chat {
+  id          String    @id // shop + ":" + phone
+  shop        String
+  phone       String
+  orderId     String?
+  awaiting    String?   // address_street | address_city | return_reason
+  data        String?   // JSON for the step in progress
+  assignedTo  String?
+  menuSentAt  DateTime?
+  updatedAt   DateTime  @updatedAt
+}
+
+
+// Merchant-edited template wording. A new version is a new Meta template (key, key_v2, ...),
+// so the live version keeps sending until the edit is approved.
+model TemplateVersion {
+  id        String   @id @default(cuid())
+  wabaId    String
+  shop      String?
+  key       String   // app template key, e.g. order_confirmation
+  language  String
+  version   Int
+  name      String   // Meta template name
+  body      String
+  buttons   String   @default("[]") // JSON quick-reply texts
+  status    String   @default("PENDING") // PENDING | APPROVED | REJECTED | PAUSED | DISABLED | FAILED
+  reason    String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([wabaId, name, language])
+  @@index([wabaId, key, language])
+}
+
+// Team inbox: free-form messages in both directions.
+model ChatMessage {
+  id        String   @id @default(cuid())
+  shop      String
+  phone     String
+  direction String   // in | out
+  text      String
+  author    String?  // staff email/name for outbound, null = automatic
+  wamid     String?  @unique
+  status    String?  // outbound delivery status
+  createdAt DateTime @default(now())
+
+  @@index([shop, phone, createdAt])
+}
+
+// Opt-in / opt-out audit trail (who, when, where it came from).
+model ConsentLog {
+  id         String   @id @default(cuid())
+  shop       String
+  phone      String
+  customerId String?
+  event      String   // opt_in | opt_out
+  source     String   // checkout | whatsapp_stop | shopify
+  channel    String   @default("whatsapp")
+  copyShown  String?
+  sourceUrl  String?
+  orderId    String?
+  createdAt  DateTime @default(now())
+
+  @@index([shop, phone, createdAt])
+}
+
+// Ops console actions.
+model AuditLog {
+  id        String   @id @default(cuid())
+  actor     String
+  action    String
+  shop      String?
+  detail    String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model PlatformConfig {
+  key   String @id
+  value String
+}
+
+// Shopify billing state; this row, not the browser, decides the plan.
+model BillingPlan {
+  shop           String   @id
+  planName       String?
+  subscriptionId String?
+  status         String?
+  isDevStore     Boolean  @default(false)
+  country        String?
+  city           String?
+  quality        String?
+  installedAt    DateTime @default(now())
+  purchasedAt    DateTime?
+  periodEnds     DateTime?
+  updatedAt      DateTime @updatedAt
+}
+
+model AiWallet {
+  shop      String   @id
+  used      Int      @default(0)
+  resetsAt  DateTime
+  apiKeyEnc String?
+}
+
+model AiLog {
+  id        String   @id @default(cuid())
+  shop      String
+  question  String
+  answer    String
+  tools     String
+  tokens    Int      @default(0)
+  fundedBy  String
+  createdAt DateTime @default(now())
+
+  @@index([shop, createdAt])
+}
+
+model AiDigest {
+  id        String   @id @default(cuid())
+  shop      String
+  text      String
+  createdAt DateTime @default(now())
+
+  @@index([shop, createdAt])
+}
+
+model AdminUser {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  role         String   // full | readonly | billing
+  totpSecret   String
+  status       String   @default("active") // active | revoked
+  createdAt    DateTime @default(now())
+}
+
+model SettingsAudit {
+  id        String   @id @default(cuid())
+  shop      String
+  actorType String   // merchant | admin
+  actor     String?
+  key       String
+  oldValue  String?
+  newValue  String?
+  createdAt DateTime @default(now())
+
+  @@index([shop, createdAt])
+}
+
+model DataExport {
+  id        String   @id @default(cuid())
+  shop      String
+  kind      String
+  payload   String
+  createdAt DateTime @default(now())
+
+  @@index([shop, createdAt])
+}
+
+// Issued per shop for programmatic access.
+model ShopApiKey {
+  shop          String    @id
+  keyHash       String
+  last4         String
+  oldKeyHash    String?
+  oldValidUntil DateTime?
+  webhookUrl    String?
+  signingSecret String?
+  rotatedAt     DateTime  @default(now())
+}
+
+// Merchant-defined rule: when an order matches, send a template or add a tag.
+model AutomationRule {
+  id        String   @id @default(cuid())
+  shop      String
+  name      String
+  trigger   String   // order_created | order_tagged
+  field     String?  // total | tag | city | payment
+  op        String?  // gt | lt | eq | contains
+  value     String?
+  action    String   // send | tag
+  template  String?  // "name|language"
+  tag       String?
+  active    Boolean  @default(true)
+  lastError String?
+  createdAt DateTime @default(now())
+
+  @@index([shop])
+}
+
+model JobLog {
+  id        String   @id @default(cuid())
+  job       String
+  ok        Boolean
+  error     String?
+  createdAt DateTime @default(now())
+
+  @@index([job, createdAt])
+}
+
+model PlanPurchase {
+  id        String   @id // Shopify one-time purchase GID
+  shop      String
+  plan      String
+  amount    Float
+  test      Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model InboxSeat {
+  shop      String
+  staff     String
+  createdAt DateTime @default(now())
+
+  @@id([shop, staff])
+}

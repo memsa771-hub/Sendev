@@ -1,0 +1,67 @@
+import "@shopify/shopify-app-react-router/adapters/node";
+import {
+  ApiVersion,
+  AppDistribution,
+  BillingInterval,
+  shopifyApp,
+} from "@shopify/shopify-app-react-router/server";
+import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prisma";
+import { redirect } from "react-router";
+import prisma from "./db.server";
+
+const shopify = shopifyApp({
+  apiKey: process.env.SHOPIFY_API_KEY,
+  apiSecretKey: process.env.SHOPIFY_API_SECRET || "",
+  apiVersion: ApiVersion.July26,
+  scopes: process.env.SCOPES?.split(","),
+  appUrl: process.env.SHOPIFY_APP_URL || "",
+  authPathPrefix: "/auth",
+  sessionStorage: new PrismaSessionStorage(prisma),
+  distribution: AppDistribution.AppStore,
+  // The client's one-time plans (see app/whatsapp/plans.ts).
+  billing: {
+    Basic: { amount: 5, currencyCode: "USD", interval: BillingInterval.OneTime },
+    Standard: { amount: 10, currencyCode: "USD", interval: BillingInterval.OneTime },
+    Business: { amount: 25, currencyCode: "USD", interval: BillingInterval.OneTime },
+  },
+  future: {
+    expiringOfflineAccessTokens: true,
+  },
+  ...(process.env.SHOP_CUSTOM_DOMAIN
+    ? { customShopDomains: [process.env.SHOP_CUSTOM_DOMAIN] }
+    : {}),
+});
+
+export default shopify;
+export const apiVersion = ApiVersion.July26;
+export const addDocumentResponseHeaders = shopify.addDocumentResponseHeaders;
+/**
+ * Local design preview: with PREVIEW_UI=1 in development, pages opened from localhost run with the
+ * dev store's stored session, outside the Shopify admin frame. Never active in production or remotely.
+ */
+export function isPreview(request: Request) {
+  if (process.env.PREVIEW_UI !== "1" || process.env.NODE_ENV === "production") return false;
+  const host = new URL(request.url).hostname;
+  return host === "localhost" || host === "127.0.0.1";
+}
+
+async function previewAdmin() {
+  const shop = process.env.PREVIEW_SHOP || "mfs-dev-aqwbkerj.myshopify.com";
+  const { admin, session } = await shopify.unauthenticated.admin(shop);
+  const billing = {
+    check: async () => ({ hasActivePayment: false, oneTimePurchases: [], appSubscriptions: [] }),
+    request: async () => { throw new Response("Billing is off in preview", { status: 400 }); },
+    cancel: async () => { throw new Response("Billing is off in preview", { status: 400 }); },
+  };
+  return { session, admin, billing, sessionToken: { sub: "preview" }, redirect: (url: string) => redirect(url), cors: (r: Response) => r };
+}
+
+const realAdmin = shopify.authenticate.admin;
+export const authenticate = {
+  ...shopify.authenticate,
+  admin: (async (request: Request) => (isPreview(request) ? previewAdmin() : realAdmin(request))) as typeof realAdmin,
+};
+export const unauthenticated = shopify.unauthenticated;
+export const login = shopify.login;
+export const registerWebhooks = shopify.registerWebhooks;
+export const sessionStorage = shopify.sessionStorage;

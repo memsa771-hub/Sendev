@@ -1,0 +1,62 @@
+# Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
+
+client_id = "9aae3ff22be0f42b2b42eb2dcd19ecb8"
+application_url = "https://example.com"
+embedded = true
+name = "MFS-dev"
+
+[access_scopes]
+# read_orders: confirmations; write_orders: tag orders after a WhatsApp reply;
+# read_fulfillments: shipping updates.
+scopes = "read_orders,write_orders,read_fulfillments,read_customers,write_customers,write_discounts,read_products,read_returns,write_returns"
+
+[webhooks]
+api_version = "2027-01"
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app/uninstalled"
+  topics = [ "app/uninstalled" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app/scopes_update"
+  topics = [ "app/scopes_update" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/orders/create"
+  topics = [ "orders/create" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/orders/cancelled"
+  topics = [ "orders/cancelled" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/orders/updated"
+  topics = [ "orders/updated" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app_purchases_one_time/update"
+  topics = [ "app_purchases_one_time/update" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/fulfillments/create"
+  topics = [ "fulfillments/create" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/fulfillments/update"
+  topics = [ "fulfillments/update" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/fulfillment_events/create"
+  topics = [ "fulfillment_events/create" ]
+
+  # Mandatory GDPR webhooks
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/compliance"
+  compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
+
+[auth]
+redirect_urls = [ "https://example.com/api/auth" ]
+
+[build]
+include_config_on_deploy = true
+automatically_update_urls_on_dev = true
