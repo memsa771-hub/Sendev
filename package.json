@@ -84,5 +84,13 @@
       "qs": "^6.16.0"
     }
   },
-  "author": "MSA"
+  "author": "MSA",
+  "allowScripts": {
+    "@parcel/watcher@2.6.0": true,
+    "@prisma/client@6.19.3": true,
+    "@prisma/engines@6.19.3": true,
+    "esbuild@0.28.1": true,
+    "esbuild@0.25.12": true,
+    "prisma@6.19.3": true
+  }
 }
