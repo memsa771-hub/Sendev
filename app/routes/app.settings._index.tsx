@@ -8,7 +8,7 @@ import { getSettings } from "../whatsapp/settings.server";
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
   const [conn, s] = await Promise.all([getConnection(session.shop), getSettings(session.shop)]);
-  const ss = [s.ssTracking && "tracking", s.ssReturns && "returns", s.ssAddress && "address changes"].filter(Boolean);
+  const ss = [s.ssReturns && "returns", s.ssAddress && "address changes"].filter(Boolean);
   return {
     support: process.env.SUPPORT_EMAIL || null, // set SUPPORT_EMAIL in .env to show the Help section
     items: [

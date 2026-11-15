@@ -169,7 +169,8 @@ test("discountCode format", () => {
 });
 
 test("self-service ids and opt-out", () => {
-  assert.deepEqual(parseSelfServiceId("ss:track:gid://shopify/Order/12"), { action: "track", orderId: "gid://shopify/Order/12" });
+  assert.deepEqual(parseSelfServiceId("ss:return:gid://shopify/Order/12"), { action: "return", orderId: "gid://shopify/Order/12" });
+  assert.equal(parseSelfServiceId("ss:track:gid://shopify/Order/12"), null); // order tracking was removed
   assert.equal(parseSelfServiceId("ss:delete:gid://shopify/Order/12"), null);
   assert.ok(OPT_OUT.test(" Stop "));
   assert.ok(!OPT_OUT.test("don't stop the order"));

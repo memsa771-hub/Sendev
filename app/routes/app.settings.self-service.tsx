@@ -12,7 +12,7 @@ import { Bubble, FormSaveBar, Phone, PhoneNote, checked, useDraft, useToast, val
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
   const [s, storeName] = await Promise.all([getSettings(session.shop), getShopName(session.shop, admin)]);
-  return { hasFlows: s.flowIds !== "{}", connected: !!(await getConnection(session.shop)), locked: !(await hasFeature(session.shop, "selfservice")), s: { ssTracking: s.ssTracking, ssReturns: s.ssReturns, ssAddress: s.ssAddress, ssReorder: s.ssReorder }, storeName };
+  return { hasFlows: s.flowIds !== "{}", connected: !!(await getConnection(session.shop)), locked: !(await hasFeature(session.shop, "selfservice")), s: { ssReturns: s.ssReturns, ssAddress: s.ssAddress, ssReorder: s.ssReorder }, storeName };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -29,14 +29,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     }
   }
   await getSettings(session.shop);
-  await updateSettings(session.shop, { ssTracking: Boolean(b.ssTracking), ssReturns: Boolean(b.ssReturns), ssAddress: Boolean(b.ssAddress), ssReorder: Boolean(b.ssReorder) });
+  await updateSettings(session.shop, { ssReturns: Boolean(b.ssReturns), ssAddress: Boolean(b.ssAddress), ssReorder: Boolean(b.ssReorder) });
   return { saved: true };
 };
 
-type Key = "ssTracking" | "ssReturns" | "ssAddress" | "ssReorder";
+type Key = "ssReturns" | "ssAddress" | "ssReorder";
 const OPTIONS: [Key, string, string, string, string][] = [
-  ["ssTracking", "Order tracking", "Answers “where's my order?” from live Shopify data: status, courier and tracking link.", "Track my order",
-    "Order #10481 has shipped.\nTCS 77120034518: https://…/track/77120034518\nOrder page: https://…/orders/…"],
   ["ssReturns", "Returns", "Customers pick the item and reason in chat. The request lands in Shopify's returns queue for you to approve.", "Start a return",
     "Which item from order #10481 would you like to return?"],
   ["ssAddress", "Address changes", "Before the order ships, customers send a new street and city, and the Shopify order is updated.", "Change address",
@@ -51,7 +49,7 @@ export default function SelfService() {
   const { draft: s, set, dirty, discard } = useDraft(initial);
   const fetcher = useFetcher<typeof action>();
   const toast = useToast();
-  const [preview, setPreview] = useState<Key>("ssTracking");
+  const [preview, setPreview] = useState<Key>("ssReturns");
   const on = OPTIONS.filter((o) => s[o[0]]);
   const shown = OPTIONS.find((o) => o[0] === preview)!;
 
@@ -84,7 +82,7 @@ export default function SelfService() {
 
       <s-section heading="WhatsApp Flows">
         <s-stack gap="base">
-          <s-paragraph>Forms that open inside WhatsApp for tracking, returns and address changes. Until they are published, customers use the chat menu.</s-paragraph>
+          <s-paragraph>Forms that open inside WhatsApp for returns and address changes. Until they are published, customers use the chat menu.</s-paragraph>
           {hasFlows
             ? <s-badge tone="success">Published</s-badge>
             : <s-stack direction="inline"><s-button disabled={!connected} loading={fetcher.state !== "idle"} onClick={() => fetcher.submit({ intent: "flows" }, { method: "post", encType: "application/json" })}>Publish WhatsApp Flows</s-button></s-stack>}

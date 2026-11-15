@@ -224,9 +224,9 @@ export function discountCode(rand: () => number = Math.random) {
 export const OPT_OUT = /^\s*(stop|unsubscribe|opt[\s-]?out)\s*[.!]*\s*$/i;
 
 /** Interactive reply ids: "ss:<action>:<order gid>". */
-export function parseSelfServiceId(id: string): { action: "track" | "return" | "address" | "reorder"; orderId: string } | null {
-  const m = /^ss:(track|return|address|reorder):(gid:\/\/shopify\/Order\/\d+)$/.exec(id);
-  return m ? { action: m[1] as "track" | "return" | "address" | "reorder", orderId: m[2] } : null;
+export function parseSelfServiceId(id: string): { action: "return" | "address" | "reorder"; orderId: string } | null {
+  const m = /^ss:(return|address|reorder):(gid:\/\/shopify\/Order\/\d+)$/.exec(id);
+  return m ? { action: m[1] as "return" | "address" | "reorder", orderId: m[2] } : null;
 }
 
 /** Marketing template with only a first-name {{1}} (or no variables) can be sent to a whole segment. */

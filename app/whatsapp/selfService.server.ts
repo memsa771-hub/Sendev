@@ -1,5 +1,5 @@
 // Customer-initiated chat: STOP opt-out, verification codes, and a self-service menu
-// (track, return, change address, reorder) answered from live Shopify data.
+// (return, change address, reorder) answered from live Shopify data.
 // Uses WhatsApp list and text messages, which are free inside the 24h window the customer just opened.
 import db from "../db.server";
 import { getConnection } from "./config.server";
@@ -18,7 +18,6 @@ import {
   unsubscribeWhatsApp,
   updateShippingAddress,
   addAddressRequest,
-  type OrderStatus,
 } from "./shopifyOrders.server";
 
 export type Inbound = {
@@ -160,14 +159,8 @@ export async function handleCustomerMessage(m: Inbound, phoneNumberId?: string) 
   if (picked) {
     const order = await getOrder(shop, picked.orderId);
     if (!order) return reply("Sorry, we couldn't find that order. The store team will get back to you.");
-    const flows = JSON.parse(s.flowIds) as { tracking?: string; returns?: string; address?: string };
+    const flows = JSON.parse(s.flowIds) as { returns?: string; address?: string };
     const token = `${picked.orderId}|${Date.now()}`;
-    if (picked.action === "track" && s.ssTracking) {
-      if (!flows.tracking) return reply(trackingText(order));
-      const lines = trackingText(order).split("\n");
-      await sendMessage(conn, flowMessage(m.from, flows.tracking, token, `Tap to see the status of order ${order.name}.`, "View status", "TRACK", { order: order.name, status: lines[0], tracking: lines.slice(1).join(" ") || "Not available yet" }));
-      return;
-    }
     if (picked.action === "reorder" && s.ssReorder) {
       const link = await reorderLink(shop, picked.orderId);
       return reply(link ? `Here is your cart with the same items as order ${order.name}:\n${link}` : "Sorry, those items aren't available to reorder right now.");
@@ -220,7 +213,6 @@ export async function handleCustomerMessage(m: Inbound, phoneNumberId?: string) 
   // Any other message: offer the menu (at most every 30 minutes, so normal chat isn't spammed).
   if (m.type !== "text") return;
   const rows = [
-    s.ssTracking && { id: `ss:track:${last.orderId}`, title: "Track my order" },
     s.ssReturns && { id: `ss:return:${last.orderId}`, title: "Start a return" },
     s.ssAddress && { id: `ss:address:${last.orderId}`, title: "Change address" },
     s.ssReorder && { id: `ss:reorder:${last.orderId}`, title: "Order again" },
@@ -236,26 +228,4 @@ export async function handleCustomerMessage(m: Inbound, phoneNumberId?: string) 
   const menuText = `Hi! How can we help with order ${last.orderName}? You can also just type your question and our team will reply. Send MENU any time to see these options again.`;
   const wamid = await sendList(conn, m.from, menuText, "See options", rows);
   await db.chatMessage.create({ data: { shop, phone: m.from, direction: "out", text: menuText, wamid, status: "sent" } });
-}
-
-const STATUS_TEXT: Record<string, string> = {
-  UNFULFILLED: "is being prepared",
-  SCHEDULED: "is being prepared",
-  ON_HOLD: "is on hold",
-  IN_PROGRESS: "is being packed",
-  PENDING_FULFILLMENT: "is being packed",
-  OPEN: "is being prepared",
-  PARTIALLY_FULFILLED: "has partly shipped",
-  FULFILLED: "has shipped",
-  RESTOCKED: "was returned",
-};
-
-export function trackingText(o: OrderStatus) {
-  if (o.cancelledAt) return `Order ${o.name} was cancelled.`;
-  const lines = [`Order ${o.name} ${STATUS_TEXT[o.displayFulfillmentStatus] ?? "is being processed"}.`];
-  for (const t of o.fulfillments.flatMap((f) => f.trackingInfo)) {
-    lines.push([t.company, t.number].filter(Boolean).join(" ") + (t.url ? `: ${t.url}` : ""));
-  }
-  lines.push(`Order page: ${o.statusPageUrl}`);
-  return lines.filter(Boolean).join("\n");
 }

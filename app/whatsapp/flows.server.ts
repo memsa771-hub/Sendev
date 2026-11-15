@@ -4,25 +4,11 @@ import db from "../db.server";
 import { GRAPH_VERSION, type Connection } from "./config.server";
 
 const FLOW_VERSION = "7.0";
-type FlowKey = "tracking" | "returns" | "address";
+type FlowKey = "returns" | "address";
 
 const text = (t: string, v: string) => ({ type: t, text: v });
 
 const DEFS: Record<FlowKey, { name: string; json: object }> = {
-  tracking: {
-    name: "order_tracking",
-    json: {
-      version: FLOW_VERSION,
-      screens: [{
-        id: "TRACK", title: "Order status", terminal: true, success: true,
-        data: { order: { type: "string", __example__: "#1001" }, status: { type: "string", __example__: "has shipped" }, tracking: { type: "string", __example__: "TCS 7781" } },
-        layout: { type: "SingleColumnLayout", children: [
-          text("TextHeading", "${data.order}"), text("TextBody", "${data.status}"), text("TextBody", "${data.tracking}"),
-          { type: "Footer", label: "Done", "on-click-action": { name: "complete", payload: { done: "yes" } } },
-        ] },
-      }],
-    },
-  },
   returns: {
     name: "returns_intake",
     json: {
@@ -71,7 +57,7 @@ async function call(conn: Connection, path: string, init: RequestInit) {
   return json;
 }
 
-/** Creates and publishes the three Flows on this WhatsApp account. */
+/** Creates and publishes the two Flows on this WhatsApp account. */
 export async function publishFlows(shop: string, conn: Connection) {
   const ids: Record<string, string> = {};
   for (const key of Object.keys(DEFS) as FlowKey[]) {
