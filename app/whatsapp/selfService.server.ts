@@ -6,7 +6,7 @@ import { getConnection } from "./config.server";
 import { sendList, sendMessage } from "./cloudApi.server";
 import { flowMessage } from "./flows.server";
 import { recordInbound, sendChat } from "./inbox.server";
-import { OPT_OUT, parseSelfServiceId } from "./logic";
+import { OPT_OUT, otpCode, otpExpired, parseSelfServiceId } from "./logic";
 import { hasFeature } from "./plans.server";
 import { getSettings } from "./settings.server";
 import {
@@ -86,6 +86,15 @@ export async function handleCustomerMessage(m: Inbound, phoneNumberId?: string) 
     const pending = await db.message.findFirst({
       where: { shop, toPhone: m.from, type: "cod_order_verification", templateName: "cod_otp", reply: null, params: JSON.stringify([text]) },
     });
+    if (pending && otpExpired(pending.sentAt, new Date())) {
+      // Send a fresh code on the same message; the old one stops matching.
+      await db.message.update({
+        where: { id: pending.id },
+        data: { params: JSON.stringify([otpCode()]), status: "queued", wamid: null, availableAt: new Date() },
+      });
+      await reply("That code has expired. We're sending you a new one now.");
+      return;
+    }
     if (pending) {
       await db.message.update({ where: { id: pending.id }, data: { reply: "confirm", repliedAt: new Date() } });
       if (pending.orderId) await tagOrder(shop, pending.orderId, ["WA-Confirmed", "WA-OTP-Verified"]);

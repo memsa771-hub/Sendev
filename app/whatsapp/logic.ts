@@ -63,6 +63,13 @@ export function normalizeLocale(l?: string | null) {
 /** Six-digit verification code. */
 export const otpCode = (rand: () => number = Math.random) => String(100000 + Math.floor(rand() * 900000));
 
+/** How long a verification code stays valid. The cod_otp template footer tells the customer this number. */
+export const OTP_TTL_MINUTES = 60;
+
+/** True when a code sent at `sentAt` can no longer be used. A reminder resend refreshes `sentAt`. */
+export const otpExpired = (sentAt: Date | null, now: Date) =>
+  !sentAt || now.getTime() - sentAt.getTime() > OTP_TTL_MINUTES * 60_000;
+
 /** Body of a verification-code (Authentication) template message. */
 export function buildOtpMessage(to: string, templateName: string, language: string, code: string) {
   return {

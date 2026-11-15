@@ -1,5 +1,6 @@
 // Template management on Meta (no DB imports, so the CLI script can use it too).
 import { TEMPLATES } from "./templates.ts";
+import { OTP_TTL_MINUTES } from "./logic.ts";
 
 export type MetaTemplate = {
   name: string;
@@ -42,7 +43,7 @@ export async function createTemplate(c: Creds, t: NewTemplate): Promise<string> 
     t.category === "AUTHENTICATION"
       ? [
           { type: "BODY", add_security_recommendation: true },
-          { type: "FOOTER", code_expiration_minutes: 60 },
+          { type: "FOOTER", code_expiration_minutes: OTP_TTL_MINUTES },
           { type: "BUTTONS", buttons: [{ type: "OTP", otp_type: "COPY_CODE", text: "Copy code" }] },
         ]
       : [{ type: "BODY", text: t.body, example: { body_text: [t.example] } }];

@@ -225,6 +225,15 @@ test("locale and verification code helpers", async () => {
   assert.equal(m.template.components[1].sub_type, "url");
 });
 
+test("verification code expires after OTP_TTL_MINUTES", async () => {
+  const { otpExpired, OTP_TTL_MINUTES } = await import("./logic.ts");
+  const sent = new Date("2026-11-15T10:00:00Z");
+  const at = (min: number) => new Date(sent.getTime() + min * 60_000);
+  assert.equal(otpExpired(sent, at(OTP_TTL_MINUTES - 1)), false);
+  assert.equal(otpExpired(sent, at(OTP_TTL_MINUTES + 1)), true);
+  assert.equal(otpExpired(null, at(0)), true);
+});
+
 test("cart step 3 honours a per-shop hours override", () => {
   const now = new Date("2026-11-06T12:00:00Z");
   const abandonedAt = new Date(now.getTime() - 50 * 3_600_000);
