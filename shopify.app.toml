@@ -3,7 +3,7 @@
 client_id = "9aae3ff22be0f42b2b42eb2dcd19ecb8"
 application_url = "https://example.com"
 embedded = true
-name = "MFS-dev"
+name = "Sendev: AI WhatsApp COD Alerts"
 
 [access_scopes]
 # read_orders: confirmations; write_orders: tag orders after a WhatsApp reply;

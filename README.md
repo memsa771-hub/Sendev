@@ -1,4 +1,4 @@
-# MFS Order Confirm (Shopify app)
+# Sendev: AI WhatsApp COD Alerts (Shopify app)
 
 A Shopify app that confirms orders on WhatsApp, verifies cash-on-delivery orders with one tap, sends shipping updates, recovers abandoned carts and gives the store a shared WhatsApp inbox. A separate admin console (`/ops`) runs the platform for all stores.
 
@@ -17,7 +17,7 @@ npm run setup               # prisma generate + migrate
 npm run dev                 # shopify app dev: tunnel, install on the dev store
 ```
 
-Open the app from the dev store's admin (Apps → MFS-dev). The admin console is at the tunnel address + `/ops`.
+Open the app from the dev store's admin (Apps → Sendev: AI WhatsApp COD Alerts). The admin console is at the tunnel address + `/ops`.
 
 ## Commands
 

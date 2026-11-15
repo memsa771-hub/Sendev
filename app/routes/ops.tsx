@@ -53,7 +53,7 @@ export default function Ops() {
         <nav className="side" aria-label="Ops">
           <div className="app-id">
             <div className="app-mark"><Icon d="M20 6 9 17l-5-5" /></div>
-            <div><div className="app-name">Order Confirm</div><div className="app-sub">Platform admin</div></div>
+            <div><div className="app-name">Sendev</div><div className="app-sub">Platform admin</div></div>
           </div>
           {NAV.map((g) => {
             const items = g.items.filter((i) => role !== "billing" || i.billing);
