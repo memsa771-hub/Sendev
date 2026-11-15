@@ -5,9 +5,11 @@ import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { campaignStats } from "../whatsapp/campaigns.server";
 import { CampaignStatus, Empty, MessageStatus, useToast } from "../components/admin";
+import { getShopTimezone } from "../whatsapp/shop.server";
+import { formatWhen } from "../whatsapp/time";
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
-  const { session } = await authenticate.admin(request);
+  const { session, admin } = await authenticate.admin(request);
   const c = await db.campaign.findFirst({ where: { id: params.id, shop: session.shop } });
   if (!c) throw new Response("Campaign not found", { status: 404 });
   const [stats, recipients] = await Promise.all([
@@ -16,7 +18,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   ]);
   return {
     created: new URL(request.url).searchParams.has("created"),
-    c: { id: c.id, revenue: c.revenue, name: c.name, segment: c.segmentName, template: c.templateName, language: c.language, status: c.status, sendAt: c.sendAt.toISOString(), recipients: c.recipients, error: c.error },
+    c: { id: c.id, revenue: c.revenue, name: c.name, segment: c.segmentName, template: c.templateName, language: c.language, status: c.status, sendAt: c.sendAt.toISOString(), when: formatWhen(c.sendAt, await getShopTimezone(session.shop, admin)), recipients: c.recipients, error: c.error },
     stats: stats(c.id),
     rows: recipients.map((m) => ({ id: m.id, name: m.customerName ?? "Customer", phone: m.toPhone, status: m.status, error: m.lastError })),
   };
@@ -67,7 +69,7 @@ export default function CampaignDetail() {
 
       <s-section>
         <s-stack direction="inline" gap="base" alignItems="center">
-          <CampaignStatus status={c.status} sendAt={c.sendAt} />
+          <CampaignStatus status={c.status} when={c.when} />
           <s-text color="subdued">{`${c.segment} · ${c.template} (${c.language})`}</s-text>
         </s-stack>
       </s-section>

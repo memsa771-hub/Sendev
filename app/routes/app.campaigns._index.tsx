@@ -6,15 +6,18 @@ import { campaignStats } from "../whatsapp/campaigns.server";
 import { LockedBanner, useT } from "../components/admin";
 import { Badge, Card, Empty, Kpi, Kpis, Mfs, type BadgeTone } from "../components/mfs";
 import { hasFeature } from "../whatsapp/plans.server";
+import { getShopTimezone } from "../whatsapp/shop.server";
+import { formatWhen } from "../whatsapp/time";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { session } = await authenticate.admin(request);
+  const { session, admin } = await authenticate.admin(request);
+  const timeZone = await getShopTimezone(session.shop, admin);
   const campaigns = await db.campaign.findMany({ where: { shop: session.shop }, orderBy: { createdAt: "desc" }, take: 50 });
   const stats = await campaignStats(session.shop, campaigns.map((c) => c.id));
   return {
     locked: !(await hasFeature(session.shop, "campaigns")),
     campaigns: campaigns.map((c) => ({
-      id: c.id, revenue: c.revenue, name: c.name, segment: c.segmentName, status: c.status, sendAt: c.sendAt.toISOString(), recipients: c.recipients, ...stats(c.id),
+      id: c.id, revenue: c.revenue, name: c.name, segment: c.segmentName, status: c.status, when: formatWhen(c.sendAt, timeZone), recipients: c.recipients, ...stats(c.id),
     })),
   };
 };
@@ -57,7 +60,7 @@ export default function Campaigns() {
                     return (
                       <tr key={c.id} onClick={() => navigate(`/app/campaigns/${c.id}`)}>
                         <td><Link to={`/app/campaigns/${c.id}`} style={{ fontWeight: 500 }}>{c.name}</Link>
-                          <div className="small faint">{new Date(c.sendAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div></td>
+                          <div className="small faint">{c.when}</div></td>
                         <td className="muted">{c.segment}</td>
                         <td><Badge tone={tone}>{label}</Badge></td>
                         <td className="r num">{c.status === "scheduled" ? "—" : c.sent.toLocaleString()}</td>

@@ -122,8 +122,9 @@ export function Empty(props: { heading: string; children: ReactNode; action?: Re
   );
 }
 
-export function CampaignStatus({ status, sendAt }: { status: string; sendAt: string }) {
-  if (status === "scheduled") return <s-badge tone="info">{`Scheduled · ${new Date(sendAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`}</s-badge>;
+/** `when` is the send time already formatted in the store's time zone, e.g. "Nov 16, 2:30 PM". */
+export function CampaignStatus({ status, when }: { status: string; when: string }) {
+  if (status === "scheduled") return <s-badge tone="info">{`Scheduled · ${when}`}</s-badge>;
   if (status === "sending") return <s-badge tone="warning">Sending</s-badge>;
   if (status === "sent") return <s-badge tone="success">Sent</s-badge>;
   if (status === "failed") return <s-badge tone="critical">Failed</s-badge>;

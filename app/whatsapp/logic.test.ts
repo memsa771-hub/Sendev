@@ -240,3 +240,22 @@ test("cart step 3 honours a per-shop hours override", () => {
   assert.deepEqual(cartDue({ stepsDone: 2, abandonedAt }, [true, true, true], now), { step: 2, send: true });
   assert.equal(cartDue({ stepsDone: 2, abandonedAt }, [true, true, true], now, [1, 24, 96]), null);
 });
+
+test("12-hour time entry and store time zone conversion", async () => {
+  const { parseTime12, formatTime12, zonedTimeToUtc, formatWhen, todayIn } = await import("./time.ts");
+  assert.deepEqual(parseTime12("2:30 PM"), { hour: 14, minute: 30 });
+  assert.deepEqual(parseTime12("2pm"), { hour: 14, minute: 0 });
+  assert.deepEqual(parseTime12("12:05 am"), { hour: 0, minute: 5 });
+  assert.deepEqual(parseTime12("12 PM"), { hour: 12, minute: 0 });
+  assert.deepEqual(parseTime12("14:30"), { hour: 14, minute: 30 });
+  for (const bad of ["13 PM", "0 AM", "7", "2:75 PM", "noon", ""]) assert.equal(parseTime12(bad), null, bad);
+  assert.equal(formatTime12(0, 5), "12:05 AM");
+  assert.equal(formatTime12(14, 30), "2:30 PM");
+  // Karachi is UTC+5 with no daylight saving.
+  assert.equal(zonedTimeToUtc("2026-11-16", 14, 30, "Asia/Karachi").toISOString(), "2026-11-16T09:30:00.000Z");
+  // New York across the 1 Nov 2026 DST change: EDT (UTC-4) before, EST (UTC-5) after.
+  assert.equal(zonedTimeToUtc("2026-10-30", 9, 0, "America/New_York").toISOString(), "2026-10-30T13:00:00.000Z");
+  assert.equal(zonedTimeToUtc("2026-11-02", 9, 0, "America/New_York").toISOString(), "2026-11-02T14:00:00.000Z");
+  assert.equal(formatWhen("2026-11-16T09:30:00Z", "Asia/Karachi"), "Nov 16, 2:30 PM");
+  assert.equal(todayIn("Asia/Karachi", new Date("2026-11-15T20:00:00Z")), "2026-11-16");
+});

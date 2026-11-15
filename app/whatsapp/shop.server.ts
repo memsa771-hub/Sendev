@@ -21,6 +21,27 @@ export async function getShopName(shop: string, admin: Admin): Promise<string> {
   return shop.replace(".myshopify.com", "");
 }
 
+const tzCache = new Map<string, string>();
+
+/** The store's IANA time zone, e.g. "Asia/Karachi". Falls back to UTC. */
+export async function getShopTimezone(shop: string, admin: Admin): Promise<string> {
+  const hit = tzCache.get(shop);
+  if (hit) return hit;
+  try {
+    const res = await admin?.graphql(`#graphql
+      query ShopTz { shop { ianaTimezone } }`);
+    const json = (await res?.json()) as { data?: { shop?: { ianaTimezone?: string } } } | undefined;
+    const tz = json?.data?.shop?.ianaTimezone;
+    if (tz) {
+      tzCache.set(shop, tz);
+      return tz;
+    }
+  } catch (e) {
+    console.error("[shop] time zone lookup failed", e);
+  }
+  return "UTC";
+}
+
 const planCache = new Map<string, { plus: boolean; dev: boolean }>();
 
 /** Shopify Plus / development store: checkout UI extensions (the opt-in checkbox) only render there. */

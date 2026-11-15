@@ -4,21 +4,23 @@ import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { marketingTemplates } from "../whatsapp/campaigns.server";
-import { getShopName } from "../whatsapp/shop.server";
+import { getShopName, getShopTimezone } from "../whatsapp/shop.server";
 import { hasFeature } from "../whatsapp/plans.server";
+import { formatWhen, parseTime12, todayIn, zonedTimeToUtc } from "../whatsapp/time";
 import { Bubble, Phone, PhoneNote, openAdmin, useToast, val, useT, LockedBanner } from "../components/admin";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
   const locked = !(await hasFeature(session.shop, "campaigns"));
-  const [segRes, templates, storeName] = await Promise.all([
+  const [segRes, templates, storeName, timeZone] = await Promise.all([
     admin.graphql(`#graphql
       query Segments { segments(first: 100) { nodes { id name } } }`),
     marketingTemplates(session.shop),
     getShopName(session.shop, admin),
+    getShopTimezone(session.shop, admin),
   ]);
   const segJson = (await segRes.json()) as { data?: { segments?: { nodes: { id: string; name: string }[] } } };
-  return { locked, segments: segJson.data?.segments?.nodes ?? [], templates: templates.list, templateError: templates.error, storeName };
+  return { locked, segments: segJson.data?.segments?.nodes ?? [], templates: templates.list, templateError: templates.error, storeName, timeZone, today: todayIn(timeZone) };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -27,11 +29,19 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (!(await hasFeature(shop, "campaigns"))) return { errors: { name: "Broadcast campaigns are on the Standard plan" } as Record<string, string> };
   const b = (await request.json()) as Record<string, string>;
   const name = String(b.name ?? "").trim().slice(0, 80);
-  const sendAt = b.sendAt ? new Date(b.sendAt) : new Date();
   const errors: Record<string, string> = {};
   if (!name) errors.name = "Give the campaign a name";
-  if (Number.isNaN(sendAt.getTime())) errors.sendAt = "Pick a valid date and time";
-  else if (b.sendAt && sendAt.getTime() < Date.now() - 60_000) errors.sendAt = "Pick a time in the future";
+  // "Later" times are entered in the store's time zone, in 12-hour format.
+  let sendAt = new Date();
+  if (b.when === "later") {
+    const time = parseTime12(String(b.time ?? ""));
+    if (!time) errors.time = "Enter a time like 2:30 PM";
+    else if (!/^\d{4}-\d{2}-\d{2}$/.test(String(b.date ?? ""))) errors.date = "Pick a date";
+    else {
+      sendAt = zonedTimeToUtc(b.date, time.hour, time.minute, await getShopTimezone(shop, admin));
+      if (sendAt.getTime() < Date.now() - 60_000) errors.time = "Pick a time in the future";
+    }
+  }
 
   // Re-check on the server: the template must still be approved and the segment must exist.
   const tpl = (await marketingTemplates(shop)).list.find((t) => t.key === b.template);
@@ -48,22 +58,17 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   throw redirect(`/app/campaigns/${c.id}?created=1`);
 };
 
-const pad = (n: number) => String(n).padStart(2, "0");
-const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-};
-const TIMES = Array.from({ length: 48 }, (_, i) => `${pad(Math.floor(i / 2))}:${i % 2 ? "30" : "00"}`);
-
 export default function NewCampaign() {
   const t = useT();
-  const { segments, templates, templateError, storeName, locked } = useLoaderData<typeof loader>();
+  const { segments, templates, templateError, storeName, locked, timeZone, today } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const toast = useToast();
-  const [form, setForm] = useState({ name: "", segmentId: segments[0]?.id ?? "", template: templates[0]?.key ?? "", when: "now", date: today(), time: "10:00" });
+  const [form, setForm] = useState({ name: "", segmentId: segments[0]?.id ?? "", template: templates[0]?.key ?? "", when: "now", date: today, time: "10:00 AM" });
   const errors = fetcher.data?.errors ?? {};
   const tpl = templates.find((t) => t.key === form.template);
   const busy = fetcher.state !== "idle";
+  const parsed = parseTime12(form.time);
+  const when = parsed && form.date ? formatWhen(zonedTimeToUtc(form.date, parsed.hour, parsed.minute, timeZone), timeZone) : null;
 
   useEffect(() => {
     if (fetcher.state === "idle" && fetcher.data?.errors && Object.keys(fetcher.data.errors).length) toast("Fix the highlighted fields", true);
@@ -71,7 +76,7 @@ export default function NewCampaign() {
 
   const submit = () =>
     fetcher.submit(
-      { name: form.name, segmentId: form.segmentId, template: form.template, sendAt: form.when === "later" ? new Date(`${form.date}T${form.time}`).toISOString() : "" },
+      { name: form.name, segmentId: form.segmentId, template: form.template, when: form.when, date: form.date, time: form.time },
       { method: "post", encType: "application/json" },
     );
 
@@ -118,12 +123,14 @@ export default function NewCampaign() {
             <s-choice value="later">Schedule for later</s-choice>
           </s-choice-list>
           {form.when === "later" && (
-            <s-stack direction="inline" gap="base">
-              <s-date-field label="Date" value={form.date} allow={`${today()}--`} error={errors.sendAt} onChange={(e) => setForm({ ...form, date: val(e) })} />
-              <s-select label="Time" value={form.time} onChange={(e) => setForm({ ...form, time: val(e) })}>
-                {TIMES.map((t) => <s-option key={t} value={t}>{t}</s-option>)}
-              </s-select>
-            </s-stack>
+            <>
+              <s-stack direction="inline" gap="base">
+                <s-date-field label="Date" value={form.date} allow={`${today}--`} error={errors.date} onChange={(e) => setForm({ ...form, date: val(e) })} />
+                <s-text-field label="Time" placeholder="10:00 AM" value={form.time} error={errors.time ?? (form.time && !parsed ? "Enter a time like 2:30 PM" : undefined)}
+                  onInput={(e) => setForm({ ...form, time: val(e) })} />
+              </s-stack>
+              <s-text color="subdued">{when ? `Sends ${when}, store time (${timeZone})` : `Times are in store time (${timeZone})`}</s-text>
+            </>
           )}
         </s-stack>
       </s-section>
