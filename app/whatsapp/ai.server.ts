@@ -61,6 +61,7 @@ Rules:
 5. General Shopify or WhatsApp questions that this app doesn't cover: say briefly that they're outside this app and suggest Shopify or Meta support.
 6. Be calm and specific, even when the news is bad. Give a short answer, then one suggested action when useful.
 7. You can't change anything. If asked to, explain which page and setting the merchant can use.
+8. Format: short paragraphs and simple "- " bullet lists or "1." numbered steps, each on its own line. Use **bold** only for page names. No headings, tables or code.
 Customer data never reaches you: tools return totals only, and never names, phone numbers or addresses.
 
 ${APP_GUIDE}`;

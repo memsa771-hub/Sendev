@@ -77,6 +77,45 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<Result> =
     : { kind: "message", ok: false, message: r.error, needKey: r.needKey };
 };
 
+/** **bold** inside a line, rendered as text (never as HTML). */
+function Inline({ text }: { text: string }) {
+  return <>{text.split(/(\*\*[^*]+\*\*)/g).map((part, i) => (part.startsWith("**") && part.endsWith("**") ? <strong key={i}>{part.slice(2, -2)}</strong> : part))}</>;
+}
+
+/** Shows the AI's answer with paragraphs, bullet and numbered lists, headings and bold, from simple Markdown. */
+function Answer({ text }: { text: string }) {
+  const blocks: React.ReactNode[] = [];
+  let list: { ordered: boolean; items: string[] } | null = null;
+  const flush = () => {
+    if (!list) return;
+    const items = list.items.map((it, i) => <li key={i}><Inline text={it} /></li>);
+    blocks.push(list.ordered ? <ol key={blocks.length} style={{ margin: "0 0 8px", paddingInlineStart: 20 }}>{items}</ol> : <ul key={blocks.length} style={{ margin: "0 0 8px", paddingInlineStart: 20 }}>{items}</ul>);
+    list = null;
+  };
+  // Models sometimes run numbered steps into one line ("... 1. Open ... 2. Open"); put each on its own line.
+  const lines = text.replace(/\s(\d+)\.\s(?=\*\*|[A-Z])/g, "\n$1. ").split("\n");
+  for (const raw of lines) {
+    const line = raw.trim();
+    const bullet = /^[-*•]\s+(.*)/.exec(line);
+    const num = /^\d+[.)]\s+(.*)/.exec(line);
+    if (bullet || num) {
+      const ordered = Boolean(num);
+      if (list && list.ordered !== ordered) flush();
+      list = list ?? { ordered, items: [] };
+      list.items.push((bullet ?? num)![1]);
+      continue;
+    }
+    flush();
+    if (!line || /^-{3,}$/.test(line)) continue;
+    const heading = /^#{1,6}\s+(.*)/.exec(line);
+    blocks.push(heading
+      ? <p key={blocks.length} style={{ margin: "4px 0 6px", fontWeight: 600 }}><Inline text={heading[1].replace(/\*\*/g, "")} /></p>
+      : <p key={blocks.length} style={{ margin: "0 0 8px" }}><Inline text={line} /></p>);
+  }
+  flush();
+  return <div style={{ lineHeight: 1.5 }}>{blocks}</div>;
+}
+
 export default function AiCommand() {
   const t = useT();
   const d = useLoaderData<typeof loader>();
@@ -129,7 +168,7 @@ export default function AiCommand() {
           {res?.kind === "answer" && (
             <s-box padding="base" background="subdued" borderRadius="base">
               <s-stack gap="small">
-                <s-paragraph>{res.answer}</s-paragraph>
+                <Answer text={res.answer} />
                 <s-text color="subdued">{`${res.citations.join(", ") || "From the app guide"} · ${res.provider} · ${new Date(res.asOf).toLocaleString()}`}</s-text>
               </s-stack>
             </s-box>
