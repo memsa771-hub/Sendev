@@ -282,9 +282,10 @@ model BillingPlan {
 
 model AiWallet {
   shop      String   @id
-  used      Int      @default(0)
-  resetsAt  DateTime
-  apiKeyEnc String?
+  used      Int      @default(0) // free questions used, in total (they don't reset)
+  resetsAt  DateTime // no longer used: free questions stopped resetting monthly
+  apiKeyEnc String?  // merchant's own AI key, encrypted
+  provider  String?  // anthropic | openai | gemini, for apiKeyEnc
 }
 
 model AiLog {

@@ -27,7 +27,7 @@ export const FEATURE_LABEL: Record<Feature, string> = {
   campaigns: "Broadcast campaigns",
   audit: "Compliance audit export",
   analytics: "Advanced Analytics (product and city, radar comparison)",
-  ai: "AI Command (ask your store, weekly WhatsApp digest)",
+  ai: "Weekly AI digest on WhatsApp",
 };
 
 export const INCLUDED_EVERYWHERE = [
@@ -36,6 +36,7 @@ export const INCLUDED_EVERYWHERE = [
   "COD verification (Yes / No / Modify, auto order tags)",
   "WhatsApp opt-in checkbox at checkout",
   "Message log dashboard",
+  "AI Command: 100 free questions, then your own AI key (Claude, OpenAI or Gemini)",
 ];
 
 export const minimumPlan = (f: Feature): PlanName => PLANS.find((p) => PLAN_FEATURES[p].includes(f)) ?? "Business";

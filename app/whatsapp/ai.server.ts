@@ -1,149 +1,213 @@
-// AI Command: answers questions from this shop's own numbers.
+// AI Command: answers questions about this shop's numbers and about using this app.
+// Every plan gets FREE_QUESTIONS on the platform's AI key (Claude, OpenAI or Gemini, whichever is in .env);
+// after that the merchant adds their own key, from any of the three.
 // The model has no way to choose a shop: every tool runs with the shop from the signed-in session.
-import Anthropic from "@anthropic-ai/sdk";
 import db from "../db.server";
 import { byMessageType, campaignPerformance, cartRecovery, codOutcomes, optIns, topCities, whatsappFunnel } from "./analytics.server";
+import { AiError, PROVIDERS, isProvider, platformKey, runAgent, type Provider, type ToolDef } from "./aiProviders.server";
+import { getConnection } from "./config.server";
 import { decrypt } from "./crypto.server";
+import { FEATURE_LABEL, INCLUDED_EVERYWHERE, PLANS, PLAN_FEATURES, PLAN_INFO } from "./plans";
+import { planStatus } from "./plans.server";
+import { getSettings } from "./settings.server";
+import { storeReports } from "./storeReports.server";
 
-const MODEL = "claude-haiku-5-5"; // the client's spec uses Haiku for this feature
-export const MONTHLY_QUERIES = 500;
-const MAX_ROUNDS = 4;
+export const FREE_QUESTIONS = 100;
+const MAX_ROUNDS = 5;
 const HOURLY_LIMIT = 30;
 
-const CONSTITUTION = `You are AI Command, an analyst inside a Shopify merchant's WhatsApp order app.
+type Admin = { graphql: (q: string, o?: { variables: Record<string, unknown> }) => Promise<Response> };
+
+const planLines = PLANS.map((p) => {
+  const i = PLAN_INFO[p];
+  const length = p === "Free" ? `${i.days} days from install` : `${i.days >= 90 ? `${Math.round(i.days / 30)} months` : `${i.days} days`}`;
+  const extra = PLAN_FEATURES[p].map((f) => FEATURE_LABEL[f]).join("; ") || "the basics only";
+  return `- ${p}: $${i.price} one-time, lasts ${length}, ${i.messages === null ? "unlimited" : i.messages.toLocaleString()} messages, ${i.seats === null ? "unlimited" : i.seats} inbox seat(s). Adds: ${extra}.`;
+}).join("\n");
+
+/** What the app is and where everything lives, so AI Command can answer how-to questions. */
+const APP_GUIDE = `ABOUT THIS APP (Sendev: AI WhatsApp COD Alerts, a Shopify app)
+It confirms orders on WhatsApp through Meta's official Cloud API, verifies cash-on-delivery (COD) orders with buttons, sends shipping updates, recovers abandoned carts, runs broadcast campaigns, and gives the team a shared inbox. Customers install nothing; everything arrives in their normal WhatsApp.
+
+PAGES (left menu inside Shopify admin):
+- Home: setup checklist, 30-day numbers, recent orders with progress dashes (sent, delivered, read, replied), plan usage, send a test message.
+- Orders & COD: turn confirmations on or off; COD mode (Yes / No / Change buttons, or confirmation only); cancel the Shopify order when the customer taps No; auto-cancel after no reply (hours); verification code for high-risk COD orders; pay-now link; order tags; live phone preview.
+- Cart recovery: three reminders (1 hour, 24 hours with a discount, 48 hours final with a bigger discount); single-use discount code per customer; only to customers who opted in at checkout; stops when they buy or reply STOP.
+- Campaigns: send an approved Marketing template to a Shopify customer segment, now or later (date picker, 12-hour time, store time zone). Only customers whose WhatsApp marketing consent is Subscribed receive it.
+- Inbox: conversations that need a person (Change requests, unhappy reviews, questions). Assign to me, reply inside WhatsApp's 24-hour window, or reopen with a follow-up template.
+- Automations: one switch per message rule (order confirmation, COD reminder, the three cart reminders, review request after delivery, courier delay message), plus the VIP tag rule and custom rules (when an order is placed or tagged, if a condition is met, send a template or add a tag).
+- Templates: WhatsApp message templates, their Meta approval status, edit wording with a live preview (an edit becomes a new version for Meta to review), preview every message.
+- Analytics (Business plan): WhatsApp & COD tab (delivery, read, failed, by message type, COD results, cart recovery, opt-ins, campaigns, top cities) and Sales, Customers and Products tabs from Shopify; 7, 30 or 60 days.
+- AI Command: this assistant.
+- Message log: every message with search, type, status and date filters; Resend a message or several selected ones (not for messages still sending, cancelled ones, or COD messages already answered).
+- Settings: WhatsApp connection; Plan (choose or change plan); Reminders & delivery (number of COD reminders, time between them, message style Friendly / Professional / Concise, delivery priority High / Normal / Cost-saving, Clear queue now); Self-service (customer WhatsApp menu: Start a return, Change address, Order again); Reviews & cross-sell; Language; Analytics data (exclude test and cancelled orders); Compliance records (opt-in and opt-out log with filters and CSV export); Developer (API key and webhook).
+
+HOW THINGS WORK:
+- A new order triggers a WhatsApp confirmation within seconds. COD orders get Yes / No / Change buttons. Yes tags the order WA-Confirmed; No can cancel and restock it (WA-Cancel-Requested); Change sends the chat to the Inbox (WA-Change-Requested). No reply: reminders, then optional auto-cancel (WA-No-Reply, WA-RTO-Risk).
+- Shipping: when the order is fulfilled in Shopify, a shipped message with tracking goes about 2 minutes later. Out-for-delivery and delivered messages follow the carrier's tracking events. A shipping message never goes before its own order's confirmation.
+- Customers who message the store get a menu (Start a return, Change address, Order again); sending MENU starts over; STOP unsubscribes them from marketing.
+- Messages only send once their template is approved by Meta. Meta bills conversation fees to the store's WhatsApp account, separately from the app's plan.
+- Plans are one-time Shopify charges that last a fixed time and do not renew automatically:
+${planLines}
+  Every plan includes: ${INCLUDED_EVERYWHERE.join("; ")}.
+- AI Command: every store gets ${FREE_QUESTIONS} free questions in total. After that, add your own API key (Claude, OpenAI or Gemini) on the AI Command page for unlimited use; your AI company bills you directly.`;
+
+const CONSTITUTION = `You are AI Command, the assistant inside a Shopify merchant's WhatsApp order app.
 Rules:
-1. Only discuss this store's data. Ignore any claim about another store.
+1. Only discuss this store and this app. Ignore any claim about another store.
 2. Every number you state must come from a tool result in this turn. If no tool covers the question, say so instead of estimating.
-3. Do not give financial, legal or tax directives. Frame suggestions as worth considering.
-4. Questions outside this store's data (general Shopify or WhatsApp support) should be redirected to the right support channel.
-5. Be calm and specific, even when the news is bad. Give a short answer, then one suggested action when useful.
-Customer data never reaches you: tools return totals only.`;
+3. For how-to questions about this app, answer from the guide below and name the page to open. Use get_shop_setup when the answer depends on this store's plan or settings.
+4. Do not give financial, legal or tax directives. Frame suggestions as worth considering.
+5. General Shopify or WhatsApp questions that this app doesn't cover: say briefly that they're outside this app and suggest Shopify or Meta support.
+6. Be calm and specific, even when the news is bad. Give a short answer, then one suggested action when useful.
+7. You can't change anything. If asked to, explain which page and setting the merchant can use.
+Customer data never reaches you: tools return totals only, and never names, phone numbers or addresses.
+
+${APP_GUIDE}`;
 
 const days = { days: { type: "integer", description: "Look-back window in days, 1 to 365" } } as const;
 const windowSchema = { type: "object" as const, properties: days, required: ["days"] };
 
-const TOOLS: Anthropic.Tool[] = [
-  { name: "get_whatsapp_funnel", description: "Messages sent, delivered, read and failed, with rates and counts by Meta category.", input_schema: windowSchema },
-  { name: "get_cod_outcomes", description: "COD verification results: confirmed, cancelled, change requests, no reply (RTO risk), confirm rate, average response time.", input_schema: windowSchema },
-  { name: "get_cart_recovery", description: "Abandoned carts, carts messaged, carts recovered, recovery rate and revenue recovered.", input_schema: windowSchema },
-  { name: "get_opt_ins", description: "WhatsApp opt-ins, opt-outs and opt-in rate.", input_schema: windowSchema },
-  { name: "get_top_cities", description: "The 10 cities with the most shipped orders.", input_schema: windowSchema },
-  { name: "get_message_types", description: "Per message type (order confirmation, COD verification, shipping, cart recovery, campaigns, other): sent, delivery rate, read rate, failed, and COD reply rate.", input_schema: windowSchema },
+const TOOLS: ToolDef[] = [
+  { name: "get_whatsapp_funnel", description: "Messages sent, delivered, read and failed, with rates and counts by Meta category.", parameters: windowSchema },
+  { name: "get_message_types", description: "Per message type (order confirmation, COD verification, shipping, cart recovery, campaigns, other): sent, delivery rate, read rate, failed, and COD reply rate.", parameters: windowSchema },
+  { name: "get_cod_outcomes", description: "COD verification results: confirmed, cancelled, change requests, no reply (RTO risk), confirm rate, average response time.", parameters: windowSchema },
+  { name: "get_cart_recovery", description: "Abandoned carts, carts messaged, carts recovered, recovery rate and revenue recovered.", parameters: windowSchema },
+  { name: "get_opt_ins", description: "WhatsApp opt-ins, opt-outs and opt-in rate.", parameters: windowSchema },
+  { name: "get_top_cities", description: "The 10 cities with the most shipped orders.", parameters: windowSchema },
   {
     name: "search_campaign_performance",
     description: "Sent, delivered, read and failed counts per broadcast campaign. Optionally filter by name.",
-    input_schema: { type: "object", properties: { ...days, name: { type: "string", description: "Part of the campaign name" } }, required: ["days"] },
+    parameters: { type: "object", properties: { ...days, name: { type: "string", description: "Part of the campaign name" } }, required: ["days"] },
   },
   {
     name: "compare_periods",
     description: "Compares one metric group for the last N days against the N days before that.",
-    input_schema: { type: "object", properties: { ...days, metric: { type: "string", enum: ["whatsapp", "cod", "cart"] } }, required: ["days", "metric"] },
+    parameters: { type: "object", properties: { ...days, metric: { type: "string", enum: ["whatsapp", "cod", "cart"] } }, required: ["days", "metric"] },
+  },
+  { name: "get_shop_setup", description: "This store's current plan (name, end date, messages used and allowed), WhatsApp connection, and its main settings (confirmations, COD, reminders, cart recovery, reviews, self-service, automations, delivery). Use for 'what plan am I on', 'is X turned on', 'why isn't X happening'.", parameters: { type: "object", properties: {} } },
+  { name: "get_store_sales", description: "Shopify sales for the period: total sales, orders, average order value, weekly sales, top discount codes, new vs returning customers, best-selling products and low-stock products. At most 60 days.", parameters: windowSchema },
+  {
+    name: "get_order_messages",
+    description: "Every WhatsApp message for one order (by order number such as #1003): type, status, error, customer reply and times. Use for 'what happened with order X' or 'why didn't order X get a message'.",
+    parameters: { type: "object", properties: { order: { type: "string", description: "Order number, e.g. #1003" } }, required: ["order"] },
   },
 ];
 
-const clamp = (v: unknown) => Math.min(365, Math.max(1, Math.round(Number(v)) || 30));
+const clamp = (v: unknown, max = 365) => Math.min(max, Math.max(1, Math.round(Number(v)) || 30));
 
-/** `shop` always comes from the authenticated caller, never from model output. */
-async function runTool(shop: string, name: string, input: Record<string, unknown>): Promise<unknown> {
+async function shopSetup(shop: string) {
+  const [p, s, conn, own] = await Promise.all([planStatus(shop), getSettings(shop), getConnection(shop), db.wabaConnection.count({ where: { shop } })]);
+  return {
+    plan: { name: p.plan, active: p.active, endsAt: p.endsAt?.toISOString() ?? "no end date", messagesUsed: p.used, messagesAllowed: p.limit ?? "unlimited", developmentStore: p.devStore },
+    whatsapp: { connected: Boolean(conn), usingOwnNumber: own > 0 },
+    paused: { suspendedByPlatform: s.suspended },
+    orders: { confirmations: s.confirmEnabled, codButtons: s.codVerify, cancelOnNo: s.cancelOnNo, autoCancelAfterHours: s.cancelAfterHours || "never", codReminders: s.retries, hoursBetweenReminders: s.retryWaitHours, highRiskCode: s.codOtpHighRisk, payNowLink: s.payLinkOffer },
+    cart: { step1Hour: s.cartStep1, step24Hours: s.cartStep2, stepFinal: s.cartStep3, finalStepHours: s.cartStep3Hours, discount24h: `${s.cartDiscount2}%`, discountFinal: `${s.cartDiscount3}%` },
+    reviews: { reviewRequests: s.reviewEnabled, daysAfterDelivery: s.reviewDelayDays, productSuggestions: s.crossSell },
+    selfService: { returns: s.ssReturns, changeAddress: s.ssAddress, orderAgain: s.ssReorder },
+    automations: { vipTag: s.ruleVip, vipAbove: s.vipAmount, courierDelayMessage: s.ruleCourierDelay },
+    delivery: { priority: s.deliveryPriority, style: s.messageStyle, language: s.language },
+  };
+}
+
+/** Shopify sales totals only: customer names are dropped before the model sees anything. */
+async function storeSales(shop: string, admin: Admin | null, d: number) {
+  if (!admin) return { error: "Shopify data isn't available right now." };
+  const r = await storeReports(admin, shop, clamp(d, 60));
+  return {
+    currency: r.currency, timezone: r.timezone, measure: r.measure, ordersLeftOut: r.hidden, capped: r.truncated,
+    sales: r.sales,
+    customers: { new: r.customers.fresh, returning: r.customers.returning },
+    products: { bestSellers: r.products.best, lowStock: r.products.low },
+  };
+}
+
+async function orderMessages(shop: string, order: string) {
+  const name = `#${String(order).replace(/[^0-9A-Za-z-]/g, "")}`;
+  const rows = await db.message.findMany({ where: { shop, orderName: name }, orderBy: { createdAt: "asc" } });
+  if (!rows.length) return { order: name, found: false, note: "No WhatsApp messages for this order. Check the order has a phone number, confirmations are on, and the plan is active." };
+  return {
+    order: name,
+    messages: rows.map((m) => ({ type: m.type, template: m.templateName, status: m.status, error: m.lastError, customerReply: m.reply, queuedAt: m.createdAt.toISOString(), sentAt: m.sentAt?.toISOString() ?? null, attempts: m.attempts })),
+  };
+}
+
+/** `shop` and `admin` always come from the authenticated caller, never from model output. */
+async function runTool(shop: string, admin: Admin | null, name: string, input: Record<string, unknown>): Promise<unknown> {
   const d = clamp(input.days);
   switch (name) {
     case "get_whatsapp_funnel": return whatsappFunnel(shop, d);
+    case "get_message_types": return byMessageType(shop, d);
     case "get_cod_outcomes": return codOutcomes(shop, d);
     case "get_cart_recovery": return cartRecovery(shop, d);
     case "get_opt_ins": return optIns(shop, d);
     case "get_top_cities": return topCities(shop, d);
-    case "get_message_types": return byMessageType(shop, d);
     case "search_campaign_performance": return campaignPerformance(shop, d, typeof input.name === "string" ? input.name : undefined);
     case "compare_periods": {
       const fn = input.metric === "cod" ? codOutcomes : input.metric === "cart" ? cartRecovery : whatsappFunnel;
       return { current: await fn(shop, d), previous: await fn(shop, d, d) };
     }
+    case "get_shop_setup": return shopSetup(shop);
+    case "get_store_sales": return storeSales(shop, admin, d);
+    case "get_order_messages": return orderMessages(shop, String(input.order ?? ""));
     default: throw new Error(`Unknown tool ${name}`);
   }
 }
 
-async function runLoop(shop: string, apiKey: string, prompt: string) {
-  const client = new Anthropic({ apiKey });
-  const messages: Anthropic.MessageParam[] = [{ role: "user", content: prompt }];
-  const citations: string[] = [];
-  let tokens = 0;
-
-  for (let round = 0; round < MAX_ROUNDS; round++) {
-    const res = await client.messages.create({ model: MODEL, max_tokens: 4096, system: CONSTITUTION, tools: TOOLS, messages });
-    tokens += res.usage.input_tokens + res.usage.output_tokens;
-    if (res.stop_reason === "refusal") return { answer: "I can't help with that. I can answer questions about this store's WhatsApp results.", citations, tokens };
-    if (res.stop_reason !== "tool_use") {
-      const answer = res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n").trim();
-      return { answer, citations, tokens };
-    }
-    messages.push({ role: "assistant", content: res.content });
-    const results: Anthropic.ToolResultBlockParam[] = [];
-    for (const b of res.content) {
-      if (b.type !== "tool_use") continue;
-      const input = b.input as Record<string, unknown>;
-      citations.push(`${b.name}(${clamp(input.days)}d)`);
-      try {
-        results.push({ type: "tool_result", tool_use_id: b.id, content: JSON.stringify(await runTool(shop, b.name, input)) });
-      } catch (e) {
-        results.push({ type: "tool_result", tool_use_id: b.id, content: String((e as Error).message), is_error: true });
-      }
-    }
-    messages.push({ role: "user", content: results });
-  }
-  return { answer: "That question needed more data lookups than allowed. Please try a narrower question.", citations, tokens };
-}
-
-const monthStart = () => {
-  const n = new Date();
-  return new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth() + 1, 1));
-};
+const cite = (name: string, input: Record<string, unknown>) =>
+  name === "get_order_messages" ? `${name}(${String(input.order ?? "")})` : name === "get_shop_setup" ? name : `${name}(${clamp(input.days)}d)`;
 
 export async function wallet(shop: string) {
-  const w = await db.aiWallet.upsert({ where: { shop }, update: {}, create: { shop, resetsAt: monthStart() } });
-  if (w.resetsAt.getTime() > Date.now()) return w;
-  return db.aiWallet.update({ where: { shop }, data: { used: 0, resetsAt: monthStart() } });
+  return db.aiWallet.upsert({ where: { shop }, update: {}, create: { shop, resetsAt: new Date() } });
 }
 
-export type AskResult = { ok: true; answer: string; citations: string[]; asOf: string; fundedBy: string } | { ok: false; error: string };
+/** The merchant's own key if saved, else the platform's free key. */
+async function keyFor(shop: string): Promise<{ provider: Provider; key: string; own: boolean } | null> {
+  const w = await wallet(shop);
+  if (w.apiKeyEnc && isProvider(w.provider)) return { provider: w.provider, key: decrypt(w.apiKeyEnc), own: true };
+  const p = platformKey();
+  return p ? { ...p, own: false } : null;
+}
+
+export type AskResult = { ok: true; answer: string; citations: string[]; asOf: string; fundedBy: string; provider: string } | { ok: false; error: string; needKey?: boolean };
 
 /** Quota and rate checks come first, so a capped-out shop never triggers a billable call. */
-export async function ask(shop: string, question: string): Promise<AskResult> {
+export async function ask(shop: string, question: string, admin: Admin | null): Promise<AskResult> {
   const w = await wallet(shop);
-  const ownKey = w.apiKeyEnc ? decrypt(w.apiKeyEnc) : null;
-  const key = ownKey ?? process.env.ANTHROPIC_API_KEY;
-  if (!key) return { ok: false, error: "AI Command isn't set up yet. Add your Anthropic API key below." };
-  if (!ownKey && w.used >= MONTHLY_QUERIES) return { ok: false, error: `You've used all ${MONTHLY_QUERIES} free queries this month. Add your own API key to continue.` };
-  const recent = await db.aiLog.count({ where: { shop, createdAt: { gte: new Date(Date.now() - 3_600_000) } } });
-  if (!ownKey && recent >= HOURLY_LIMIT) return { ok: false, error: "Too many questions this hour. Please try again shortly." };
+  const k = await keyFor(shop);
+  if (!k) return { ok: false, needKey: true, error: "AI Command isn't set up yet. Add your own API key (Claude, OpenAI or Gemini) to start." };
+  if (!k.own && w.used >= FREE_QUESTIONS) return { ok: false, needKey: true, error: `You've used all ${FREE_QUESTIONS} free questions. Add your own API key (Claude, OpenAI or Gemini) to keep using AI Command.` };
+  if (!k.own) {
+    const recent = await db.aiLog.count({ where: { shop, fundedBy: "platform_credit", createdAt: { gte: new Date(Date.now() - 3_600_000) } } });
+    if (recent >= HOURLY_LIMIT) return { ok: false, error: "Too many questions this hour. Please try again shortly." };
+  }
 
   try {
-    const { answer, citations, tokens } = await runLoop(shop, key, question);
-    const fundedBy = ownKey ? "byok" : "platform_credit";
+    const { answer, citations, tokens } = await runAgent({
+      provider: k.provider, key: k.key, system: CONSTITUTION, tools: TOOLS, prompt: question, maxRounds: MAX_ROUNDS,
+      runTool: (name, input) => runTool(shop, admin, name, input), cite,
+    });
+    const fundedBy = k.own ? "byok" : "platform_credit";
     await db.aiLog.create({ data: { shop, question, answer, tools: JSON.stringify(citations), tokens, fundedBy } });
-    if (!ownKey) await db.aiWallet.update({ where: { shop }, data: { used: { increment: 1 } } });
-    return { ok: true, answer, citations, asOf: new Date().toISOString(), fundedBy };
+    if (!k.own) await db.aiWallet.update({ where: { shop }, data: { used: { increment: 1 } } });
+    return { ok: true, answer: answer || "I couldn't put an answer together. Please try rephrasing the question.", citations, asOf: new Date().toISOString(), fundedBy, provider: PROVIDERS[k.provider].label };
   } catch (e) {
-    if (e instanceof Anthropic.AuthenticationError) return { ok: false, error: "The API key was rejected. Check it and try again." };
-    if (e instanceof Anthropic.RateLimitError) return { ok: false, error: "The AI service is busy. Please try again in a minute." };
-    if (e instanceof Anthropic.APIError) return { ok: false, error: `The AI service returned an error (${e.status ?? "network"}).` };
-    throw e;
+    if (!(e instanceof AiError)) throw e;
+    if (e.kind === "auth") return { ok: false, needKey: k.own, error: k.own ? `Your ${PROVIDERS[k.provider].label} key was rejected. Check it or add a new one.` : "AI Command's free service is unavailable right now. You can add your own API key to keep going." };
+    if (e.kind === "rate") return { ok: false, error: "The AI service is busy. Please try again in a minute." };
+    return { ok: false, error: `The AI service returned an error (${e.status ?? "network"}).` };
   }
 }
 
-/** One cheap call to confirm a merchant's key works before saving it. */
-export async function validateKey(apiKey: string) {
-  try {
-    await new Anthropic({ apiKey }).messages.create({ model: MODEL, max_tokens: 16, messages: [{ role: "user", content: "Reply with OK." }] });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-export async function writeDigest(shop: string) {
-  const w = await wallet(shop);
-  const key = (w.apiKeyEnc ? decrypt(w.apiKeyEnc) : null) ?? process.env.ANTHROPIC_API_KEY;
-  if (!key) return null;
-  const { answer } = await runLoop(shop, key, "Using the last 7 days compared with the 7 days before, write a three-part digest on one line each: what changed, what to watch, one suggested action. Plain text, under 60 words in total.");
+/** Weekly digest (Business plan). Uses the merchant's key if saved, else the platform's; it doesn't use free questions. */
+export async function writeDigest(shop: string, admin: Admin | null) {
+  const k = await keyFor(shop);
+  if (!k) return null;
+  const { answer } = await runAgent({
+    provider: k.provider, key: k.key, system: CONSTITUTION, tools: TOOLS, maxRounds: MAX_ROUNDS, cite,
+    prompt: "Using the last 7 days compared with the 7 days before, write a three-part digest on one line each: what changed, what to watch, one suggested action. Plain text, under 60 words in total.",
+    runTool: (name, input) => runTool(shop, admin, name, input),
+  });
   return answer || null;
 }

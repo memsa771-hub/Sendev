@@ -260,3 +260,12 @@ test("12-hour time entry and store time zone conversion", async () => {
   assert.equal(formatWhen("2026-11-16T09:30:00Z", "Asia/Karachi"), "Nov 16, 2:30 PM");
   assert.equal(todayIn("Asia/Karachi", new Date("2026-11-15T20:00:00Z")), "2026-11-16");
 });
+
+test("AI keys: provider from key prefix and platform key choice", async () => {
+  const { detectProvider } = await import("./aiKeys.ts");
+  assert.equal(detectProvider(" sk-ant-api03-abc "), "anthropic");
+  assert.equal(detectProvider("sk-proj-abc"), "openai");
+  assert.equal(detectProvider("sk-abc"), "openai");
+  assert.equal(detectProvider("AIzaSyAbc"), "gemini");
+  assert.equal(detectProvider("hello"), null);
+});

@@ -267,12 +267,13 @@ export async function runDigests(now = new Date()) {
       if (s.suspended || s.killAi) continue;
       const recent = await db.aiDigest.findFirst({ where: { shop, createdAt: { gte: new Date(now.getTime() - 5 * 86_400_000) } } });
       if (recent) continue;
-      const text = await writeDigest(shop);
+      const admin = (await unauthenticated.admin(shop)).admin;
+      const text = await writeDigest(shop, admin);
       if (!text) continue;
       await db.aiDigest.create({ data: { shop, text } });
       const conn = await getConnection(shop);
       if (conn && s.ownerPhone) {
-        const storeName = await getShopName(shop, (await unauthenticated.admin(shop)).admin);
+        const storeName = await getShopName(shop, admin);
         await sendMessage(conn, buildTemplateMessage(s.ownerPhone, "ai_digest", "en", [storeName, text.replace(/\s+/g, " ").slice(0, 900)], []));
       }
     } catch (e) {

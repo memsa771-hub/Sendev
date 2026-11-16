@@ -6,6 +6,7 @@ import { flushQueue } from "../whatsapp/queue.server";
 import { redactShop } from "../whatsapp/redact.server";
 import { Badge, PageHead, Switch } from "../components/ui";
 import { planOf } from "../whatsapp/plans.server";
+import { FREE_QUESTIONS } from "../whatsapp/ai.server";
 import { revokeKey, rotateKey } from "../whatsapp/apikeys.server";
 import { getSettings, updateSettings } from "../whatsapp/settings.server";
 
@@ -45,6 +46,8 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     tags: (JSON.parse(s?.opsTags ?? "[]") as string[]).join(", "),
     notes: s?.opsNotes ?? "",
     aiUsed: ai?.used ?? 0,
+    aiOwnKey: ai?.provider ?? null,
+    aiFree: FREE_QUESTIONS,
     apiKey: apiKey ? { last4: apiKey.last4, webhookUrl: apiKey.webhookUrl ?? "" } : null,
     changes: changes.map((c) => ({ id: c.id, at: c.createdAt.toISOString(), who: c.actor ?? c.actorType, key: c.key, from: c.oldValue, to: c.newValue })),
     exports: exports.map((x) => ({ id: x.id, kind: x.kind, at: x.createdAt.toISOString() })),
@@ -194,7 +197,7 @@ export default function OpsShop() {
       <div className="grid g2" style={{ marginBottom: 16 }}>
         <div className="card pad stack" style={{ gap: 12 }}>
           <div className="t">Plan and account</div>
-          <div className="small faint">Current plan: {d.plan}. AI queries used this month: {d.aiUsed}.</div>
+          <div className="small faint">Current plan: {d.plan}. AI Command: {d.aiOwnKey ? `using the shop's own ${d.aiOwnKey} key, ` : ""}{d.aiUsed} of {d.aiFree} free questions used (Reset gives them back).</div>
           <f.Form method="post" className="row">
             <input type="hidden" name="intent" value="plan" />
             <select className="select" name="plan" defaultValue={d.planOverride} disabled={ro} aria-label="Plan override">
