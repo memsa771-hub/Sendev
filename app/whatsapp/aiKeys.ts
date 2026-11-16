@@ -5,7 +5,7 @@ export type Provider = "anthropic" | "openai" | "gemini";
 export function detectProvider(key: string): Provider | null {
   const k = key.trim();
   if (k.startsWith("sk-ant-")) return "anthropic";
-  if (k.startsWith("AIza")) return "gemini";
+  if (k.startsWith("AIza") || k.startsWith("AQ.")) return "gemini"; // classic and newer Google AI Studio keys
   if (k.startsWith("sk-")) return "openai";
   return null;
 }

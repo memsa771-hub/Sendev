@@ -267,5 +267,6 @@ test("AI keys: provider from key prefix and platform key choice", async () => {
   assert.equal(detectProvider("sk-proj-abc"), "openai");
   assert.equal(detectProvider("sk-abc"), "openai");
   assert.equal(detectProvider("AIzaSyAbc"), "gemini");
+  assert.equal(detectProvider("AQ.Ab8RN6abc"), "gemini");
   assert.equal(detectProvider("hello"), null);
 });

@@ -9,7 +9,7 @@ export { detectProvider, type Provider } from "./aiKeys";
 export const PROVIDERS: Record<Provider, { label: string; keyEnv: string; modelEnv: string; model: string; keyHint: string }> = {
   anthropic: { label: "Claude (Anthropic)", keyEnv: "ANTHROPIC_API_KEY", modelEnv: "AI_ANTHROPIC_MODEL", model: "claude-haiku-5-5", keyHint: "sk-ant-…" },
   openai: { label: "ChatGPT (OpenAI)", keyEnv: "OPENAI_API_KEY", modelEnv: "AI_OPENAI_MODEL", model: "gpt-6-luna", keyHint: "sk-…" },
-  gemini: { label: "Gemini (Google)", keyEnv: "GEMINI_API_KEY", modelEnv: "AI_GEMINI_MODEL", model: "gemini-3.8-flash", keyHint: "AIza…" },
+  gemini: { label: "Gemini (Google)", keyEnv: "GEMINI_API_KEY", modelEnv: "AI_GEMINI_MODEL", model: "gemini-3.6-flash", keyHint: "AIza… or AQ.…" },
 };
 export const PROVIDER_ORDER: Provider[] = ["anthropic", "openai", "gemini"];
 export const isProvider = (v: unknown): v is Provider => typeof v === "string" && v in PROVIDERS;
@@ -48,13 +48,22 @@ async function toolText(run: RunTool, name: string, input: Record<string, unknow
   }
 }
 
+const REQUEST_TIMEOUT_MS = 90_000; // Gemini's thinking models can take 20-30 s per request
+
 async function postJson(url: string, headers: Record<string, string>, body: unknown) {
-  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) });
+  let res: Response;
+  try {
+    res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  } catch (e) {
+    const timedOut = (e as Error).name === "TimeoutError";
+    throw new AiError(timedOut ? "rate" : "other", timedOut ? "The AI service took too long to answer" : String((e as Error).message));
+  }
   const json = (await res.json().catch(() => ({}))) as Record<string, unknown> & { error?: { message?: string; status?: string } };
   if (!res.ok) {
     const msg = json.error?.message ?? `HTTP ${res.status}`;
     const auth = res.status === 401 || res.status === 403 || /api[_ ]?key/i.test(msg);
-    throw new AiError(auth ? "auth" : res.status === 429 ? "rate" : "other", msg, res.status);
+    // 503 "high demand" is a busy service, like 429: worth a retry later, not a broken key.
+    throw new AiError(auth ? "auth" : res.status === 429 || res.status === 503 ? "rate" : "other", msg, res.status);
   }
   return json;
 }
@@ -150,12 +159,23 @@ async function runGemini(a: AgentInput): Promise<AgentResult> {
   const headers = { "x-goog-api-key": a.key };
   const citations: string[] = [];
   let tokens = 0;
+  const url = "https://generativelanguage.googleapis.com/v1beta/interactions";
+  // The main model may be overloaded (503); then the whole question moves to the fallback model.
+  const fallback = process.env.AI_GEMINI_FALLBACK_MODEL ?? "gemini-3.8-flash";
+  let model = modelFor("gemini");
   // The rules go with the question so they apply whether or not the API reads a separate system field.
-  let body: Record<string, unknown> = { model: modelFor("gemini"), input: `${a.system}\n\nMerchant's question: ${a.prompt}`, ...(tools.length ? { tools } : {}) };
+  let body: Record<string, unknown> = { model, input: `${a.system}\n\nMerchant's question: ${a.prompt}`, ...(tools.length ? { tools } : {}) };
   for (let round = 0; round < a.maxRounds; round++) {
-    const json = (await postJson("https://generativelanguage.googleapis.com/v1beta/interactions", headers, body)) as Record<string, unknown> & {
-      id?: string; steps?: GeminiStep[]; usage?: { total_tokens?: number; totalTokens?: number };
-    };
+    type Reply = Record<string, unknown> & { id?: string; steps?: GeminiStep[]; usage?: { total_tokens?: number; totalTokens?: number } };
+    let json: Reply;
+    try {
+      json = (await postJson(url, headers, body)) as Reply;
+    } catch (e) {
+      if (!(round === 0 && e instanceof AiError && e.status === 503 && fallback && fallback !== model)) throw e;
+      model = fallback;
+      body = { ...body, model };
+      json = (await postJson(url, headers, body)) as Reply;
+    }
     tokens += json.usage?.total_tokens ?? json.usage?.totalTokens ?? 0;
     const calls = (json.steps ?? []).filter((s) => s.type === "function_call" && s.name);
     if (!calls.length) return { answer: geminiText(json), citations, tokens };
@@ -166,7 +186,7 @@ async function runGemini(a: AgentInput): Promise<AgentResult> {
       const out = await toolText(a.runTool, c.name!, input);
       results.push({ type: "function_result", name: c.name, call_id: c.id, result: [{ type: "text", text: out.text }] });
     }
-    body = { model: modelFor("gemini"), previous_interaction_id: json.id, input: results, ...(tools.length ? { tools } : {}) };
+    body = { model, previous_interaction_id: json.id, input: results, ...(tools.length ? { tools } : {}) };
   }
   return { answer: TOO_MANY, citations, tokens };
 }
