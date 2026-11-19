@@ -18,7 +18,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (url && !/^https:\/\//.test(url)) return { saved: false, error: "Enter a full link starting with https://" };
   await updateSettings(session.shop, {
     reviewEnabled: Boolean(b.reviewEnabled),
-    reviewDelayDays: [1, 3, 5, 7].includes(Number(b.reviewDelayDays)) ? Number(b.reviewDelayDays) : 3,
+    reviewDelayDays: [3, 5, 7, 10].includes(Number(b.reviewDelayDays)) ? Number(b.reviewDelayDays) : 5,
     reviewUrl: url || null,
     crossSell: Boolean(b.crossSell),
   });
@@ -43,12 +43,12 @@ export default function Reviews() {
         onSave={() => f.submit(s, { method: "post", encType: "application/json" })} />
       <s-section heading="Review request">
         <s-stack gap="base">
-          <s-switch label="Ask for feedback after delivery" checked={s.reviewEnabled} details="Customers get “Loved it” and “Not happy” buttons. Unhappy replies go to your Inbox." onChange={(e) => set({ reviewEnabled: checked(e) })} />
-          <s-select label="Send after delivery" value={s.reviewDelayDays} disabled={!s.reviewEnabled} onChange={(e) => set({ reviewDelayDays: val(e) })}>
-            <s-option value="1">1 day</s-option>
+          <s-switch label="Ask for feedback after shipping" checked={s.reviewEnabled} details="Customers get “Loved it” and “Not happy” buttons. Unhappy replies go to your Inbox." onChange={(e) => set({ reviewEnabled: checked(e) })} />
+          <s-select label="Send after shipping" details="Count the delivery time in: the order should have arrived by then." value={s.reviewDelayDays} disabled={!s.reviewEnabled} onChange={(e) => set({ reviewDelayDays: val(e) })}>
             <s-option value="3">3 days</s-option>
             <s-option value="5">5 days</s-option>
             <s-option value="7">7 days</s-option>
+            <s-option value="10">10 days</s-option>
           </s-select>
           <s-url-field label="Review page link" value={s.reviewUrl} disabled={!s.reviewEnabled} error={f.data?.error ?? undefined} details="Sent to customers who tap “Loved it”." onInput={(e) => set({ reviewUrl: val(e) })} />
         </s-stack>

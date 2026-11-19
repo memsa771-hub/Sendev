@@ -50,7 +50,6 @@ export type OrderStatus = {
   displayFulfillmentStatus: string;
   statusPageUrl: string;
   note: string | null;
-  fulfillments: { trackingInfo: { company: string | null; number: string | null; url: string | null }[] }[];
 };
 
 export async function getOrder(shop: string, id: string) {
@@ -60,7 +59,6 @@ export async function getOrder(shop: string, id: string) {
     query OrderStatus($id: ID!) {
       order(id: $id) {
         name cancelledAt displayFulfillmentStatus statusPageUrl note
-        fulfillments(first: 5) { trackingInfo(first: 3) { company number url } }
       }
     }`,
     { id },

@@ -23,7 +23,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     .map((t) => ({ key: `${t.name}|${t.language}`, label: `${t.name} (${t.language})` }));
   return {
     s: {
-      ruleVip: s.ruleVip, vipAmount: String(s.vipAmount), ruleCourierDelay: s.ruleCourierDelay,
+      ruleVip: s.ruleVip, vipAmount: String(s.vipAmount),
       confirmEnabled: s.confirmEnabled, codReminders: s.retries > 0, cartStep1: s.cartStep1, cartStep2: s.cartStep2, cartStep3: s.cartStep3, reviewEnabled: s.reviewEnabled,
     },
     built: { retries: s.retries, wait: s.retryWaitHours, cart3Hours: s.cartStep3Hours, reviewDays: s.reviewDelayDays },
@@ -42,7 +42,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     if (!(amount > 0)) return { ok: false, message: "Enter an order value above 0" };
     const cur = await getSettings(shop);
     await updateSettings(shop, {
-      ruleVip: Boolean(b.ruleVip), vipAmount: amount, ruleCourierDelay: Boolean(b.ruleCourierDelay),
+      ruleVip: Boolean(b.ruleVip), vipAmount: amount,
       confirmEnabled: Boolean(b.confirmEnabled), cartStep1: Boolean(b.cartStep1), cartStep2: Boolean(b.cartStep2), cartStep3: Boolean(b.cartStep3), reviewEnabled: Boolean(b.reviewEnabled),
       // Reminders are a count: off is 0, turning them back on restores one reminder.
       retries: b.codReminders ? Math.max(cur.retries, 1) : 0,
@@ -109,8 +109,7 @@ export default function Automations() {
               ["cartStep1", "Cart abandoned 1 hour → reminder", "A plain nudge, no discount.", "/app/cart"],
               ["cartStep2", "Cart abandoned 24 hours → reminder with discount", "Single-use discount code for this customer.", "/app/cart"],
               ["cartStep3", `Cart abandoned ${built.cart3Hours} hours → final reminder`, "Last reminder with a bigger discount.", "/app/cart"],
-              ["reviewEnabled", "Order delivered → ask for a review", `${built.reviewDays} days after delivery.`, "/app/settings/reviews"],
-              ["ruleCourierDelay", "Courier reports a delay → notify the customer", "Sent when Shopify gets a delayed tracking event.", null],
+              ["reviewEnabled", "Order shipped → ask for a review", `${built.reviewDays} days after shipping.`, "/app/settings/reviews"],
             ] as const
           ).map(([key, title, detail, href], i) => (
             <s-stack key={key} gap="base">

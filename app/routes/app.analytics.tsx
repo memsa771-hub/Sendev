@@ -67,11 +67,11 @@ function Columns({ items, format }: { items: { label: string; value: number }[];
 }
 
 const AXES: [keyof Store["products"]["radar"][number]["scores"], string][] = [
-  ["sales", "Sales volume"], ["response", "Response rate"], ["cod", "COD share"], ["onTime", "On-time delivery"], ["returns", "Return score"],
+  ["sales", "Sales volume"], ["response", "Response rate"], ["cod", "COD share"], ["returns", "Return score"],
 ];
 const COLORS = ["var(--s1)", "var(--s2)", "var(--s3)"];
 
-/** Five-axis comparison of the top three products, with the same numbers in a table beside it. */
+/** Four-axis comparison of the top three products, with the same numbers in a table beside it. */
 function Radar({ items }: { items: Store["products"]["radar"] }) {
   const c = 130;
   const r = 92;

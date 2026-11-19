@@ -64,14 +64,13 @@ model ShopSettings {
   cartDiscount2    Int     @default(10)    // percent
   cartDiscount3    Int     @default(15)
   // Self-service menu sent when a customer messages the store
-  ssTracking       Boolean @default(true)
   ssReturns        Boolean @default(true)
   ssAddress        Boolean @default(false)
   language         String  @default("en")  // template language sent to customers
   codOtpHighRisk   Boolean @default(false) // risky COD orders must enter a WhatsApp code
   payLinkOffer     Boolean @default(false) // offer a pay-now link after COD confirmation
   reviewEnabled    Boolean @default(true)
-  reviewDelayDays  Int     @default(3)
+  reviewDelayDays  Int     @default(5) // days after the shipped message
   reviewUrl        String?
   crossSell        Boolean @default(false)
   ssReorder        Boolean @default(true)
@@ -90,10 +89,9 @@ model ShopSettings {
   deliveryPriority String  @default("normal")   // high | normal | cost
   ruleVip          Boolean @default(false)
   vipAmount        Float   @default(150)
-  ruleCourierDelay Boolean @default(true)
   uiLocale         String  @default("en")
   displayCurrency  String  @default("")
-  flowIds          String  @default("{}") // Meta Flow ids: tracking, returns, address
+  flowIds          String  @default("{}") // Meta Flow ids: returns, address
   excludeTestOrders Boolean @default(true)  // analytics data filters
   excludeCancelled  Boolean @default(true)
   salesMeasure      String  @default("total") // total (incl. tax and shipping) | net

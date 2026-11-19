@@ -33,7 +33,7 @@ type MessageGroup = (typeof MESSAGE_GROUPS)[number][0];
 export function messageGroup(type: string): MessageGroup {
   if (type === "order_confirmation") return "confirmation";
   if (type === "cod_order_verification") return "cod";
-  if (["order_shipped", "order_out_for_delivery", "order_delivered", "delivery_delay"].includes(type)) return "shipping";
+  if (type === "order_shipped") return "shipping";
   if (type.startsWith("cart_")) return "cart";
   if (type.startsWith("campaign:")) return "campaign";
   return "other";

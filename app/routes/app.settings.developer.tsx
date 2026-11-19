@@ -23,10 +23,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 const WEBHOOKS: [string, string][] = [
   ["orders/create", "Sends the order confirmation"],
   ["fulfillments/create", "Sends the shipping update"],
-  ["fulfillments/update", "Adds tracking added after fulfilling"],
   ["orders/updated", "Runs order-tagged automation rules"],
   ["app_purchases_one_time/update", "Starts a plan when it is paid"],
-  ["fulfillment_events/create", "Sends out-for-delivery and delivered messages"],
   ["orders/cancelled", "Stops messages for cancelled orders"],
   ["app/uninstalled", "Stops all sending immediately"],
   ["customers/data_request", "Privacy (GDPR)"],

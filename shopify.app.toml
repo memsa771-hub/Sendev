@@ -41,14 +41,6 @@ api_version = "2027-01"
   uri = "/webhooks/fulfillments/create"
   topics = [ "fulfillments/create" ]
 
-  [[webhooks.subscriptions]]
-  uri = "/webhooks/fulfillments/update"
-  topics = [ "fulfillments/update" ]
-
-  [[webhooks.subscriptions]]
-  uri = "/webhooks/fulfillment_events/create"
-  topics = [ "fulfillment_events/create" ]
-
   # Mandatory GDPR webhooks
   [[webhooks.subscriptions]]
   uri = "/webhooks/compliance"

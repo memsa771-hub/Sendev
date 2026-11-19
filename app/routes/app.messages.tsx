@@ -27,7 +27,7 @@ const isDate = (v: string | null): v is string => !!v && /^\d{4}-\d{2}-\d{2}$/.t
 
 function typeWhere(t: string): Prisma.MessageWhereInput {
   if (t === "confirm") return { type: { in: ["order_confirmation", "cod_order_verification"] } };
-  if (t === "shipping") return { type: { in: ["order_shipped", "order_out_for_delivery", "order_delivered", "delivery_delay"] } };
+  if (t === "shipping") return { type: "order_shipped" };
   if (t === "cart") return { type: { startsWith: "cart_" } };
   if (t === "campaign") return { type: { startsWith: "campaign:" } };
   return {};

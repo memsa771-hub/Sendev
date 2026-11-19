@@ -40,7 +40,7 @@ export type EnqueueInput = {
   vip?: boolean;
   /** Check Shopify's fraud result just before sending (COD with OTP on). */
   riskCheck?: boolean;
-  /** Wait this long before sending (e.g. so tracking details arrive). */
+  /** Wait this long before sending. */
   delayMs?: number;
   locale?: string | null;
   city?: string | null;
@@ -71,7 +71,7 @@ export async function enqueue(input: EnqueueInput) {
     return null;
   }
   // Delivery mode: High moves urgent sends to the front; Cost-saving holds non-urgent ones.
-  const urgent = input.vip || input.template === "cod_otp" || input.template === "delivery_delay";
+  const urgent = input.vip || input.template === "cod_otp";
   const priority = settings.deliveryPriority === "high" && urgent ? PRIORITY.confirmation : input.priority;
   const hold = settings.deliveryPriority === "cost" && input.priority >= PRIORITY.cart && !(await windowOpen(input.shop, input.toPhone));
   const t = await resolveTemplate(input.shop, input.template, input.locale);

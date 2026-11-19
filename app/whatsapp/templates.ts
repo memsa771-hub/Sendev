@@ -61,29 +61,13 @@ export const TEMPLATES = {
     example: ["Ali", "#1001", "MFS Store", "PKR 2,500.00"],
     quickReplies: ["✓ Yes, confirm order", "✕ No, cancel order", "✎ Change order"],
   },
-  delivery_delay: {
-    name: "delivery_delay",
-    category: "UTILITY",
-    language: "en",
-    body: "Hi {{1}}, your order {{2}} from {{3}} is delayed by the courier. We are sorry and will update you as soon as it moves.",
-    example: ["Ali", "#1001", "MFS Store"],
-  },
+  // Shipping update, without courier or tracking details (the client dropped tracking, Nov 2026).
+  // A new Meta name, because an approved template's variables can't be removed in place.
   order_shipped: {
-    name: "order_shipped",
+    name: "order_shipped_notice",
     category: "UTILITY",
     language: "en",
-    body:
-      "Hi {{1}}, good news! Your order {{2}} from {{3}} has shipped with {{4}}. " +
-      "Tracking: {{5}}. Thank you for shopping with us.",
-    example: ["Ali", "#1001", "MFS Store", "TCS", "https://example.com/track/123"],
-  },
-  order_delivered: {
-    name: "order_delivered",
-    category: "UTILITY",
-    language: "en",
-    body:
-      "Hi {{1}}, your order {{2}} from {{3}} has been delivered. " +
-      "We hope you love it! Reply here if anything is not right.",
+    body: "Hi {{1}}, good news! Your order {{2}} from {{3}} is on its way to you. Thank you for shopping with us.",
     example: ["Ali", "#1001", "MFS Store"],
   },
   // Cart recovery (Marketing: only sent to shoppers with WhatsApp marketing consent in Shopify).
@@ -111,13 +95,6 @@ export const TEMPLATES = {
     language: "en",
     body: "{{1}} is your verification code.",
     example: ["482913"],
-  },
-  order_out_for_delivery: {
-    name: "order_out_for_delivery",
-    category: "UTILITY",
-    language: "en",
-    body: "Hi {{1}}, your order {{2}} from {{3}} is out for delivery today. Please keep your phone nearby for the courier.",
-    example: ["Ali", "#1001", "MFS Store"],
   },
   review_request: {
     name: "review_request",
@@ -200,7 +177,6 @@ export const TEMPLATE_PURPOSE: Record<TemplateKey, string> = {
   order_confirmation: "Prepaid orders, right after checkout",
   cod_order_verification: "COD orders, with Yes / No / Change buttons",
   order_shipped: "When the order is fulfilled",
-  order_delivered: "When the courier marks it delivered",
   cart_reminder: "Cart recovery step 1",
   cart_reminder_discount: "Cart recovery steps 2 and 3",
   cod_otp: "High-risk COD orders: verification code",
@@ -208,9 +184,7 @@ export const TEMPLATE_PURPOSE: Record<TemplateKey, string> = {
   order_confirmation_concise: "Confirmation, Concise style",
   cod_order_verification_professional: "COD check, Professional style",
   cod_order_verification_concise: "COD check, Concise style",
-  delivery_delay: "When the courier reports a delay",
-  order_out_for_delivery: "When the courier is out for delivery",
-  review_request: "Days after delivery, asks for feedback",
+  review_request: "Days after shipping, asks for feedback",
   follow_up: "Inbox: reopen a chat after 24 hours",
   ai_digest: "Weekly AI summary to the store owner",
 };

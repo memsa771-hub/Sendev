@@ -35,7 +35,7 @@ PAGES (left menu inside Shopify admin):
 - Cart recovery: three reminders (1 hour, 24 hours with a discount, 48 hours final with a bigger discount); single-use discount code per customer; only to customers who opted in at checkout; stops when they buy or reply STOP.
 - Campaigns: send an approved Marketing template to a Shopify customer segment, now or later (date picker, 12-hour time, store time zone). Only customers whose WhatsApp marketing consent is Subscribed receive it.
 - Inbox: conversations that need a person (Change requests, unhappy reviews, questions). Assign to me, reply inside WhatsApp's 24-hour window, or reopen with a follow-up template.
-- Automations: one switch per message rule (order confirmation, COD reminder, the three cart reminders, review request after delivery, courier delay message), plus the VIP tag rule and custom rules (when an order is placed or tagged, if a condition is met, send a template or add a tag).
+- Automations: one switch per message rule (order confirmation, COD reminder, the three cart reminders, review request some days after shipping), plus the VIP tag rule and custom rules (when an order is placed or tagged, if a condition is met, send a template or add a tag).
 - Templates: WhatsApp message templates, their Meta approval status, edit wording with a live preview (an edit becomes a new version for Meta to review), preview every message.
 - Analytics (Business plan): WhatsApp & COD tab (delivery, read, failed, by message type, COD results, cart recovery, opt-ins, campaigns, top cities) and Sales, Customers and Products tabs from Shopify; 7, 30 or 60 days.
 - AI Command: this assistant.
@@ -44,7 +44,7 @@ PAGES (left menu inside Shopify admin):
 
 HOW THINGS WORK:
 - A new order triggers a WhatsApp confirmation within seconds. COD orders get Yes / No / Change buttons. Yes tags the order WA-Confirmed; No can cancel and restock it (WA-Cancel-Requested); Change sends the chat to the Inbox (WA-Change-Requested). No reply: reminders, then optional auto-cancel (WA-No-Reply, WA-RTO-Risk).
-- Shipping: when the order is fulfilled in Shopify, a shipped message with tracking goes about 2 minutes later. Out-for-delivery and delivered messages follow the carrier's tracking events. A shipping message never goes before its own order's confirmation.
+- Shipping: when the order is fulfilled in Shopify, the customer gets a shipped message right away. The app doesn't send courier tracking, out-for-delivery or delivered messages. A shipping message never goes before its own order's confirmation.
 - Customers who message the store get a menu (Start a return, Change address, Order again); sending MENU starts over; STOP unsubscribes them from marketing.
 - Messages only send once their template is approved by Meta. Meta bills conversation fees to the store's WhatsApp account, separately from the app's plan.
 - Plans are one-time Shopify charges that last a fixed time and do not renew automatically:
@@ -105,9 +105,9 @@ async function shopSetup(shop: string) {
     paused: { suspendedByPlatform: s.suspended },
     orders: { confirmations: s.confirmEnabled, codButtons: s.codVerify, cancelOnNo: s.cancelOnNo, autoCancelAfterHours: s.cancelAfterHours || "never", codReminders: s.retries, hoursBetweenReminders: s.retryWaitHours, highRiskCode: s.codOtpHighRisk, payNowLink: s.payLinkOffer },
     cart: { step1Hour: s.cartStep1, step24Hours: s.cartStep2, stepFinal: s.cartStep3, finalStepHours: s.cartStep3Hours, discount24h: `${s.cartDiscount2}%`, discountFinal: `${s.cartDiscount3}%` },
-    reviews: { reviewRequests: s.reviewEnabled, daysAfterDelivery: s.reviewDelayDays, productSuggestions: s.crossSell },
+    reviews: { reviewRequests: s.reviewEnabled, daysAfterShipping: s.reviewDelayDays, productSuggestions: s.crossSell },
     selfService: { returns: s.ssReturns, changeAddress: s.ssAddress, orderAgain: s.ssReorder },
-    automations: { vipTag: s.ruleVip, vipAbove: s.vipAmount, courierDelayMessage: s.ruleCourierDelay },
+    automations: { vipTag: s.ruleVip, vipAbove: s.vipAmount },
     delivery: { priority: s.deliveryPriority, style: s.messageStyle, language: s.language },
   };
 }

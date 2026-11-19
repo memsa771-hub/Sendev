@@ -24,7 +24,6 @@ async function seed() {
   await clear();
   const names = ["Amina", "Usman", "Hira", "Bilal", "Sana", "Umar", "Ayesha", "Hamza", "Zainab", "Ali", "Maryam", "Saad"];
   const cities = ["Lahore", "Karachi", "Islamabad", "Multan", "Faisalabad"];
-  const couriers = ["TCS", "Leopards", "M&P"];
   const replies = ["confirm", "confirm", "confirm", "cancel", "change", "no_reply", "confirm", "confirm"];
   const statuses = ["read", "read", "delivered", "read", "delivered", "read", "read", "delivered"];
   const base = { shop, language: "en" };
@@ -52,16 +51,10 @@ async function seed() {
     const shipped = new Date(createdAt.getTime() + day);
     await db.message.create({
       data: {
-        ...base, orderId, orderName, toPhone, customerName: name, city, createdAt: shipped, sentAt: shipped, status: "read", priority: 1, type: "order_shipped", templateName: "order_shipped", dependsOnId: confirmation.id,
-        params: JSON.stringify([name, orderName, "MFS Store", couriers[i % couriers.length], "https://example.com/track"]),
+        ...base, orderId, orderName, toPhone, customerName: name, city, createdAt: shipped, sentAt: shipped, status: "read", priority: 1, type: "order_shipped", templateName: "order_shipped_notice", dependsOnId: confirmation.id,
+        params: JSON.stringify([name, orderName, "MFS Store"]),
       },
     });
-    if (i % 2 === 0) {
-      const delivered = new Date(shipped.getTime() + (1.5 + (i % 3)) * day);
-      await db.message.create({
-        data: { ...base, orderId, orderName, toPhone, customerName: name, createdAt: delivered, sentAt: delivered, status: "delivered", priority: 1, type: "order_delivered", templateName: "order_delivered", params: JSON.stringify([name, orderName, "MFS Store"]) },
-      });
-    }
   }
 
   await db.message.create({

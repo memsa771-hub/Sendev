@@ -222,7 +222,7 @@ async function queueCampaign(c: { id: string; shop: string; segmentId: string; t
 }
 
 
-// ---------------- Post-delivery review requests ----------------
+// ---------------- Review requests, some days after shipping ----------------
 
 export async function runReviews(now = new Date()) {
   const shops = await db.shopSettings.findMany({ where: { reviewEnabled: true, suspended: false, killConfirm: false } });
@@ -230,11 +230,12 @@ export async function runReviews(now = new Date()) {
     try {
     if (!(await hasFeature(s.shop, "selfservice"))) continue;
     const before = new Date(now.getTime() - s.reviewDelayDays * 86_400_000);
-    const delivered = await db.message.findMany({
-      where: { shop: s.shop, type: "order_delivered", status: { in: ["sent", "delivered", "read"] }, sentAt: { lte: before, gte: new Date(before.getTime() - 7 * 86_400_000) } },
+    // There is no delivery event (courier tracking was dropped), so the clock starts when the shipped message went out.
+    const shipped = await db.message.findMany({
+      where: { shop: s.shop, type: "order_shipped", status: { in: ["sent", "delivered", "read"] }, sentAt: { lte: before, gte: new Date(before.getTime() - 7 * 86_400_000) } },
       take: 100,
     });
-    for (const m of delivered) {
+    for (const m of shipped) {
       if (!m.orderId) continue;
       await enqueue({
         shop: s.shop,
@@ -244,7 +245,7 @@ export async function runReviews(now = new Date()) {
         priority: PRIORITY.cart,
         toPhone: m.toPhone,
         customerName: m.customerName ?? "there",
-        params: JSON.parse(m.params) as string[],
+        params: (JSON.parse(m.params) as string[]).slice(0, 3), // name, order, store
         locale: m.locale,
         buttons: (id) => [buttonPayload("good", id), buttonPayload("bad", id)],
       });

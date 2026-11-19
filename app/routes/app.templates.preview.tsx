@@ -52,9 +52,7 @@ export default function Preview() {
       <Bubble out time="9:42 AM">{cod.buttons[2]}</Bubble>
       <Bubble time="9:42 AM">No problem. Please reply here with what you would like to change for order #10479 (for example address, size or phone number). Our team will get back to you.</Bubble>
     </>],
-    ["Shipping update", <Bubble key="e">{fill(t.order_shipped.body, ["Amina", "#10482", storeName, "TCS", "https://tcs.com.pk/track/7781"])}</Bubble>],
-    ["Out for delivery", <Bubble key="o">{fill(t.order_out_for_delivery.body, ["Amina", "#10482", storeName])}</Bubble>],
-    ["Delivered", <Bubble key="f">{fill(t.order_delivered.body, ["Amina", "#10482", storeName])}</Bubble>],
+    ["Shipping update", <Bubble key="e">{fill(t.order_shipped.body, ["Amina", "#10482", storeName])}</Bubble>],
     ["Review request", <Bubble key="r" buttons={t.review_request.buttons}>{fill(t.review_request.body, ["Amina", "#10482", storeName])}</Bubble>],
     ["Cart reminder · step 1", <Bubble key="g">{fill(t.cart_reminder.body, ["Hira", storeName, "PKR 8,600.00", "1 x Denim Jacket", "https://…/checkouts/…"])}</Bubble>],
     ["Cart reminder · with code", <Bubble key="h">{fill(t.cart_reminder_discount.body, ["Umar", storeName, "PKR 4,280.00", "2 x Blue Shirt", "WA7K2M9Q", "10", "48", "https://…/checkouts/…"])}</Bubble>],
