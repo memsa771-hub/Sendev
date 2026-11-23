@@ -24,6 +24,7 @@ Open the app from the dev store's admin (Apps → Sendev: Smart WA Automation). 
 | Command | What it does |
 |---|---|
 | `npm run dev` | Shopify CLI dev server with tunnel |
+| `npm run dev:tunnel` | Same, on a clean Cloudflare tunnel that ignores a cloudflared config in your home folder (use this if the app shows 404) |
 | `npm run build` / `npm start` | Production build / serve |
 | `npm run typecheck` | Route types + TypeScript |
 | `npm run lint` | ESLint |
