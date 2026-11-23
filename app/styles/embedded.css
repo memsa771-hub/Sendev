@@ -101,6 +101,7 @@
 .mfs .stp{display:grid;grid-template-columns:26px minmax(0,1fr) auto;gap:14px;align-items:center;padding:14px 20px;border-top:1px solid var(--line)}
 .mfs .dot{width:22px;height:22px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--ink-4);display:grid;place-items:center;color:#fff;font-size:12px}
 .mfs .dot.done{background:var(--yes);box-shadow:none}
+.mfs .dot.num{color:var(--ink-2);font-weight:600;font-size:12px}
 .mfs .stp .done-t{color:var(--ink-3);text-decoration:line-through;text-decoration-color:var(--ink-4)}
 
 /* plan cards */

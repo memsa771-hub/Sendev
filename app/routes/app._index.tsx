@@ -5,14 +5,14 @@ import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { GRAPH_VERSION, getConnection } from "../whatsapp/config.server";
-import { getPhoneInfo, sendMessage, WhatsAppError } from "../whatsapp/cloudApi.server";
+import { getPhoneInfo, sendMessage, WhatsAppError, type PhoneInfo } from "../whatsapp/cloudApi.server";
 import { buildTemplateMessage, formatMoney, normalizePhone } from "../whatsapp/logic";
 import { listTemplates } from "../whatsapp/metaTemplates";
 import { getSettings } from "../whatsapp/settings.server";
 import { getShopPlan } from "../whatsapp/shop.server";
 import { planStatus } from "../whatsapp/plans.server";
 import { openAdmin, useToast, val, useT } from "../components/admin";
-import { Badge, Card, Empty, Kpi, Kpis, Mfs, MoreLink, Track, TrackLegend, type BadgeTone } from "../components/mfs";
+import { Badge, Card, Empty, Kpi, Kpis, Mfs, MoreLink, StatList, Track, TrackLegend, type BadgeTone } from "../components/mfs";
 
 const CONFIRM_TYPES = ["order_confirmation", "cod_order_verification"];
 const REACHED: Record<string, number> = { sent: 1, delivered: 2, read: 3 };
@@ -26,7 +26,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const shop = session.shop;
   const since = new Date(Date.now() - 30 * 86_400_000);
   const before = new Date(Date.now() - 60 * 86_400_000);
-  const [settings, conn, plan, planInfo] = await Promise.all([getSettings(shop), getConnection(shop), getShopPlan(shop, admin), planStatus(shop)]);
+  const [settings, conn, plan, planInfo, ownNumber] = await Promise.all([
+    getSettings(shop), getConnection(shop), getShopPlan(shop, admin), planStatus(shop), db.wabaConnection.count({ where: { shop } }),
+  ]);
 
   const [phone, approved, confirmations, recent, recovered, previous] = await Promise.all([
     conn ? getPhoneInfo(conn) : null,
@@ -43,7 +45,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   const done = new Set(JSON.parse(settings.setupDone) as number[]);
   const steps = [
-    { key: "connect", title: "Connect your WhatsApp number", desc: "Use the official WhatsApp Cloud API, so your number is never at risk of a ban.", done: !!conn, href: "/app/settings/whatsapp", cta: "Connect" },
     { key: "templates", title: "Get your message templates approved", desc: "Meta reviews every template before it can be sent. This usually takes a few minutes.", done: approved, href: "/app/templates", cta: "Review templates" },
     { key: "cod", title: "Choose how orders are confirmed", desc: "Turn on confirmations and pick what happens when a COD customer says no.", done: done.has(STEP_COD) || recent.length > 0, href: "/app/cod", cta: "Set up" },
     { key: "test", title: "Send yourself a test message", desc: "Check that messages arrive on your phone.", done: done.has(STEP_TEST), href: "#test", cta: "Send test" },
@@ -66,6 +67,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   return {
     connected: !!conn,
+    ownNumber: ownNumber > 0,
     usage: { plan: planInfo.plan, used: planInfo.used, limit: planInfo.limit, endsAt: planInfo.endsAt?.toISOString() ?? null },
     phone,
     steps,
@@ -145,9 +147,61 @@ const ago = (iso: string) => {
   return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 };
 
+const LIMITS: Record<string, string> = {
+  TIER_250: "250 customers a day", TIER_1K: "1,000 customers a day", TIER_10K: "10,000 customers a day",
+  TIER_100K: "100,000 customers a day", TIER_UNLIMITED: "No daily limit",
+};
+const QUALITY: Record<string, [BadgeTone, string]> = { GREEN: ["yes", "High"], YELLOW: ["hold", "Medium"], RED: ["no", "Low · campaigns paused"] };
+
+const CONNECT_STEPS: [string, string][] = [
+  ["A Meta business account", "Create one or pick your existing one in Meta's sign-up window. Your Facebook login is enough to start."],
+  ["A phone number for WhatsApp", "It must not be active on the WhatsApp or WhatsApp Business phone app; remove it there first. Meta sends a code to it by SMS or call."],
+  ["Your store's display name", "The name customers see on your messages. Meta reviews it, usually within a day."],
+  ["A payment method in Meta", "Meta bills WhatsApp conversation fees to you directly, separately from this app's plan."],
+  ["Connect, then approve your messages", "Press Connect with Meta, then submit the message templates on the Templates page. Messages go out once Meta approves them."],
+];
+
+/** WhatsApp connection on the Dashboard: the number's details, or how to connect one. */
+function WhatsAppCard({ connected, ownNumber, phone }: { connected: boolean; ownNumber: boolean; phone: PhoneInfo | null }) {
+  if (!connected) {
+    return (
+      <Card title="Connect your WhatsApp" sub="Takes about 10 minutes. Through Meta's official WhatsApp Cloud API, so your number is never at risk of a ban."
+        action={<s-button variant="primary" href="/app/settings/whatsapp">Connect WhatsApp</s-button>}>
+        {CONNECT_STEPS.map(([title, desc], i) => (
+          <div className="stp" key={title}>
+            <span className="dot num">{i + 1}</span>
+            <div>
+              <div style={{ fontWeight: 500 }}>{title}</div>
+              <div className="small faint">{desc}</div>
+            </div>
+            <span />
+          </div>
+        ))}
+      </Card>
+    );
+  }
+  const quality = phone?.quality_rating ? QUALITY[phone.quality_rating] : undefined;
+  return (
+    <Card title="WhatsApp connection" sub="Official WhatsApp Cloud API" action={<MoreLink to="/app/settings/whatsapp">Manage connection</MoreLink>} pad>
+      {phone ? (
+        <StatList rows={[
+          ["Status", phone.status && phone.status !== "CONNECTED" ? <Badge tone="hold">{phone.status.toLowerCase()}</Badge> : <Badge tone="yes">Connected</Badge>],
+          ["Number", <span key="n" className="mono">{phone.display_phone_number ?? "—"}</span>],
+          ["Display name", phone.verified_name ?? "—"],
+          ["Quality rating", quality ? <Badge tone={quality[0]}>{quality[1]}</Badge> : "Not rated yet"],
+          ["Daily limit", phone.messaging_limit_tier ? LIMITS[phone.messaging_limit_tier] ?? phone.messaging_limit_tier : "—"],
+          ["Account", ownNumber ? "Your own WhatsApp number" : "The app's shared number"],
+        ]} />
+      ) : (
+        <p className="muted">Connected, but Meta didn&apos;t answer just now, so the number&apos;s details can&apos;t be shown. Check the connection on the WhatsApp settings page.</p>
+      )}
+    </Card>
+  );
+}
+
 export default function Home() {
   const t = useT();
-  const { connected, phone, steps, showSetup, kpis, orders, usage } = useLoaderData<typeof loader>();
+  const { connected, ownNumber, phone, steps, showSetup, kpis, orders, usage } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const toast = useToast();
   const [testPhone, setTestPhone] = useState("");
@@ -159,27 +213,15 @@ export default function Home() {
   }, [fetcher.state, fetcher.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <s-page heading={t("Home")}>
+    <s-page heading={t("Dashboard")}>
       <s-button slot="primary-action" variant="primary" href="/app/campaigns/new">New campaign</s-button>
       <s-button slot="secondary-actions" href="/app/messages">Message log</s-button>
 
       <Mfs>
         <p className="muted">Order confirmation, COD verification and cart recovery over WhatsApp.</p>
-        <div className="strip">
-          {connected ? <Badge tone="yes">Connected</Badge> : <Badge tone="no">Not connected</Badge>}
-          {phone?.display_phone_number && <span className="mono">{phone.display_phone_number}</span>}
-          {phone?.quality_rating && (
-            <>
-              <span className="sep">·</span>
-              <span>Quality rating {phone.quality_rating.charAt(0) + phone.quality_rating.slice(1).toLowerCase()}</span>
-            </>
-          )}
-          <span className="sep">·</span>
-          <span className="faint">Official WhatsApp Cloud API</span>
-          <span className="end"><MoreLink to="/app/settings/whatsapp">{connected ? "Manage connection" : "Connect WhatsApp"}</MoreLink></span>
-        </div>
+        <WhatsAppCard connected={connected} ownNumber={ownNumber} phone={phone} />
 
-        {showSetup && doneCount < steps.length && (
+        {connected && showSetup && doneCount < steps.length && (
           <Card
             title="Finish setup"
             sub={`${doneCount} of ${steps.length} steps done`}

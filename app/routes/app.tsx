@@ -79,16 +79,19 @@ export default function App() {
     <Shell preview={preview} apiKey={apiKey}>
       {/* Shopify admin's own sidebar navigation (App Bridge). Sub-pages highlight their parent automatically. */}
       <s-app-nav>
-        <s-link href="/app" {...{ rel: "home" }}>{t("Home")}</s-link>
+        {/* The home link opens when the app name is clicked; Shopify doesn't list it, so Dashboard has its own entry. */}
+        <s-link href="/app" {...{ rel: "home" }}>{t("Dashboard")}</s-link>
+        <s-link href="/app/dashboard">{t("Dashboard")}</s-link>
         <s-link href="/app/cod">{t("Orders & COD")}</s-link>
-        <s-link href="/app/cart">{t("Cart recovery")}</s-link>
         <s-link href="/app/campaigns">{t("Campaigns")}</s-link>
-        <s-link href="/app/inbox">{t("Inbox")}</s-link>
         <s-link href="/app/automations">{t("Automations")}</s-link>
-        <s-link href="/app/templates">{t("Templates")}</s-link>
-        <s-link href="/app/analytics">{t("Analytics")}</s-link>
         <s-link href="/app/ai">{t("AI Command")}</s-link>
+        <s-link href="/app/analytics">{t("Analytics")}</s-link>
         <s-link href="/app/settings">{t("Settings")}</s-link>
+        {/* Still listed until the client decides on them. */}
+        <s-link href="/app/cart">{t("Cart recovery")}</s-link>
+        <s-link href="/app/inbox">{t("Inbox")}</s-link>
+        <s-link href="/app/templates">{t("Templates")}</s-link>
       </s-app-nav>
       {suspended ? (
         <s-page heading="Account paused">

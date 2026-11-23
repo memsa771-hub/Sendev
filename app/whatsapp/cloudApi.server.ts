@@ -41,13 +41,13 @@ export async function sendMessage(conn: Connection, body: object): Promise<strin
   return id;
 }
 
-export type PhoneInfo = { display_phone_number?: string; verified_name?: string; quality_rating?: string };
+export type PhoneInfo = { display_phone_number?: string; verified_name?: string; quality_rating?: string; messaging_limit_tier?: string; status?: string; name_status?: string };
 
 /** Number, business name and quality rating shown on Home / Connect. */
 export async function getPhoneInfo(conn: Connection): Promise<PhoneInfo | null> {
   try {
     const res = await fetch(
-      `https://graph.facebook.com/${GRAPH_VERSION}/${conn.phoneNumberId}?fields=display_phone_number,verified_name,quality_rating`,
+      `https://graph.facebook.com/${GRAPH_VERSION}/${conn.phoneNumberId}?fields=display_phone_number,verified_name,quality_rating,messaging_limit_tier,status,name_status`,
       { headers: { Authorization: `Bearer ${conn.accessToken}` } },
     );
     return res.ok ? ((await res.json()) as PhoneInfo) : null;
