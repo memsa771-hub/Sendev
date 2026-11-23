@@ -10,15 +10,14 @@ import { formatMoney } from "../whatsapp/logic";
 import { listTemplates } from "../whatsapp/metaTemplates";
 import { TEMPLATES } from "../whatsapp/templates";
 import { getSettings } from "../whatsapp/settings.server";
-import { getShopPlan, getShopTimezone } from "../whatsapp/shop.server";
+import { getShopPlan } from "../whatsapp/shop.server";
 import { hasFeature, planStatus } from "../whatsapp/plans.server";
-import { listConversations } from "../whatsapp/conversations.server";
 import { openAdmin, useToast, useT } from "../components/admin";
 import { Badge, Card, Kpi, Kpis, Mfs, MoreLink, StatList, type BadgeTone } from "../components/mfs";
 
-// Dashboard. Layout follows Shopify's app-home guidance (status → setup → metrics → what needs attention)
-// and what COD/WhatsApp apps show first: outcomes and money, a trend, what to act on, and which
-// automations are live. Order and message tables live in Settings → WhatsApp → Logs.
+// Dashboard. Layout follows Shopify's app-home guidance (status → setup → metrics) and what COD/WhatsApp
+// apps show first: outcomes and money, and which automations are live. Order and message tables live
+// in Settings → WhatsApp → Logs.
 
 const CONFIRM_TYPES = ["order_confirmation", "cod_order_verification"];
 const REACHED = ["sent", "delivered", "read"];
@@ -29,8 +28,6 @@ const STEP_TEST = 3;
 const STEP_CHECKOUT = 4;
 const DAY = 86_400_000;
 
-const dayIn = (tz: string, d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
-
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
@@ -38,20 +35,17 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const days = RANGES.includes(asked) ? asked : 30;
   const since = new Date(Date.now() - days * DAY);
   const before = new Date(Date.now() - 2 * days * DAY);
-  const [settings, conn, plan, planInfo, ownNumber, timeZone] = await Promise.all([
-    getSettings(shop), getConnection(shop), getShopPlan(shop, admin), planStatus(shop), db.wabaConnection.count({ where: { shop } }), getShopTimezone(shop, admin),
+  const [settings, conn, plan, planInfo, ownNumber] = await Promise.all([
+    getSettings(shop), getConnection(shop), getShopPlan(shop, admin), planStatus(shop), db.wabaConnection.count({ where: { shop } }),
   ]);
 
-  const [phone, meta, confirmations, previous, recovered, sentByType, failed, waitingCod, conversations, features] = await Promise.all([
+  const [phone, meta, confirmations, previous, recovered, sentByType, features] = await Promise.all([
     conn ? getPhoneInfo(conn) : null,
     conn ? listTemplates({ ...conn, version: GRAPH_VERSION }).catch(() => null) : null,
-    db.message.findMany({ where: { shop, type: { in: CONFIRM_TYPES }, createdAt: { gte: since } }, select: { type: true, status: true, reply: true, createdAt: true } }),
+    db.message.findMany({ where: { shop, type: { in: CONFIRM_TYPES }, createdAt: { gte: since } }, select: { type: true, status: true, reply: true } }),
     db.message.findMany({ where: { shop, type: { in: CONFIRM_TYPES }, createdAt: { gte: before, lt: since } }, select: { type: true, reply: true } }),
     db.checkout.findMany({ where: { shop, status: "recovered", abandonedAt: { gte: since } }, select: { total: true, currency: true } }),
     db.message.groupBy({ by: ["type", "status"], where: { shop, createdAt: { gte: since } }, _count: true }),
-    db.message.count({ where: { shop, status: "failed", createdAt: { gte: since } } }),
-    db.message.count({ where: { shop, type: "cod_order_verification", reply: null, status: { in: REACHED } } }),
-    listConversations(shop, 100),
     Promise.all([hasFeature(shop, "cart"), hasFeature(shop, "selfservice"), hasFeature(shop, "campaigns")]),
   ]);
   const [hasCart, hasReviews, hasCampaigns] = features;
@@ -65,23 +59,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const decided = cod.filter((m) => m.reply && m.reply !== "store_cancelled").length;
   const stopped = count("cancel") + count("no_reply");
   const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
-
-  // --- COD replies over time: per day (7/30 days) or per week (90 days), in store time ---
-  const step = days > 30 ? 7 : 1;
-  const buckets = Array.from({ length: Math.ceil(days / step) }, (_, i) => {
-    const start = new Date(Date.now() - (days - i * step) * DAY);
-    return { label: new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric" }).format(start), from: dayIn(timeZone, start), confirm: 0, change: 0, cancel: 0, none: 0, waiting: 0 };
-  });
-  for (const m of cod) {
-    const d = dayIn(timeZone, m.createdAt);
-    const b = [...buckets].reverse().find((x) => x.from <= d);
-    if (!b) continue;
-    if (m.reply === "confirm") b.confirm++;
-    else if (m.reply === "change") b.change++;
-    else if (m.reply === "cancel") b.cancel++;
-    else if (m.reply === "no_reply") b.none++;
-    else if (REACHED.includes(m.status)) b.waiting++;
-  }
 
   // --- Automations and their results ---
   const sent = (pred: (type: string) => boolean) => sentByType.filter((r) => pred(r.type) && REACHED.includes(r.status)).reduce((a, r) => a + r._count, 0);
@@ -102,16 +79,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const appTemplates = [...new Set(Object.values(TEMPLATES).filter((t) => t.category !== "AUTHENTICATION").map((t) => t.name))];
   const templateState = (name: string) => meta?.find((t) => t.name === name)?.status ?? "MISSING";
   const rejected = meta ? appTemplates.filter((n) => ["REJECTED", "PAUSED", "DISABLED"].includes(templateState(n))) : [];
-  const notApproved = meta ? appTemplates.filter((n) => templateState(n) !== "APPROVED") : [];
-  const inboxWaiting = conversations.filter((c) => c.waiting).length;
-  const attention = [
-    { n: waitingCod, tone: "hold", text: `COD order${waitingCod === 1 ? "" : "s"} waiting for the customer's reply`, href: "/app/settings/logs?view=messages&type=cod", cta: "View" },
-    { n: inboxWaiting, tone: "hold", text: `customer${inboxWaiting === 1 ? "" : "s"} waiting for a reply in the Inbox`, href: "/app/inbox", cta: "Open Inbox" },
-    { n: count("change"), tone: "info", text: `change request${count("change") === 1 ? "" : "s"} from COD customers`, href: "/app/inbox", cta: "Handle" },
-    { n: failed, tone: "no", text: `message${failed === 1 ? "" : "s"} failed to send`, href: "/app/settings/logs?view=messages&status=failed", cta: "See why" },
-    { n: notApproved.length, tone: rejected.length ? "no" : "hold", text: `message template${notApproved.length === 1 ? "" : "s"} not approved by Meta yet${rejected.length ? ` (${rejected.length} rejected)` : ""}`, href: "/app/settings/templates", cta: "Review" },
-  ].filter((a) => a.n > 0);
-
   // --- One banner, only for something serious (Shopify: one banner at a time) ---
   const usedPct = planInfo.limit ? (planInfo.used / planInfo.limit) * 100 : 0;
   const banner =
@@ -155,8 +122,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       recovered: formatMoney(String(recovered.reduce((a, c) => a + c.total, 0)), recovered[0]?.currency ?? ""),
       recoveredCarts: recovered.length,
     },
-    chart: buckets.map(({ label, confirm, change, cancel, none, waiting }) => ({ label, confirm, change, cancel, none, waiting })),
-    attention,
     automations,
   };
 };
@@ -227,36 +192,6 @@ function ConnectionCard({ ownNumber, phone }: { ownNumber: boolean; phone: Phone
         <p className="muted">Connected, but Meta didn&apos;t answer just now, so the number&apos;s details can&apos;t be shown.</p>
       )}
     </Card>
-  );
-}
-
-type Data = ReturnType<typeof useLoaderData<typeof loader>>;
-
-/** COD replies per day (or week) as stacked columns: confirmed, change, cancelled, no reply, waiting. */
-function RepliesChart({ chart }: { chart: Data["chart"] }) {
-  const max = Math.max(1, ...chart.map((c) => c.confirm + c.change + c.cancel + c.none + c.waiting));
-  const every = Math.ceil(chart.length / 7);
-  const parts: [keyof Data["chart"][number], string][] = [["confirm", "c-yes"], ["change", "c-info"], ["cancel", "c-no"], ["none", "c-hold"], ["waiting", "c-wait"]];
-  return (
-    <>
-      <div className="stackbars" role="img" aria-label="COD replies over time">
-        {chart.map((c, i) => {
-          const total = c.confirm + c.change + c.cancel + c.none + c.waiting;
-          return (
-            <div key={i} className="sb" title={`${c.label}: ${c.confirm} confirmed, ${c.change} change, ${c.cancel} cancelled, ${c.none} no reply, ${c.waiting} waiting`}>
-              <div className="sb-col" style={{ height: `${(total / max) * 100}%` }}>
-                {parts.map(([k, cls]) => (c[k] as number) > 0 && <span key={k} className={cls} style={{ flexGrow: c[k] as number }} />)}
-              </div>
-              <div className="sb-l">{i % every === 0 ? c.label : ""}</div>
-            </div>
-          );
-        })}
-      </div>
-      <div className="legend">
-        <span><i className="c-yes" />Confirmed</span><span><i className="c-info" />Change</span><span><i className="c-no" />Cancelled</span>
-        <span><i className="c-hold" />No reply</span><span><i className="c-wait" />Waiting</span>
-      </div>
-    </>
   );
 }
 
@@ -345,21 +280,6 @@ export default function Dashboard() {
               <Kpi label="Unwanted orders stopped" value={d.kpis.stopped.toLocaleString()} detail={`${d.kpis.stoppedPct}% of COD orders cancelled before shipping`} />
               <Kpi label="Cart revenue recovered" value={d.kpis.recovered} detail={`${d.kpis.recoveredCarts} cart${d.kpis.recoveredCarts === 1 ? "" : "s"} recovered`} />
             </Kpis>
-
-            <div className="grid g2e">
-              <Card title="COD replies" sub={d.days > 30 ? "Per week" : "Per day"} pad>
-                <RepliesChart chart={d.chart} />
-              </Card>
-              <Card title="Needs attention" sub={d.attention.length ? `${d.attention.length} thing${d.attention.length === 1 ? "" : "s"} to look at` : "Nothing waiting on you"}>
-                {d.attention.length ? d.attention.map((a) => (
-                  <div className="att" key={a.text}>
-                    <span className={`att-n ${a.tone}`}>{a.n.toLocaleString()}</span>
-                    <span className="att-t">{a.text}</span>
-                    <MoreLink to={a.href}>{a.cta}</MoreLink>
-                  </div>
-                )) : <div className="att"><Badge tone="yes">All clear</Badge><span className="att-t faint">No failed messages, waiting customers or template problems.</span><span /></div>}
-              </Card>
-            </div>
 
             <Card title="Automations" sub={`What ran in the last ${range}`} action={<MoreLink to="/app/automations">Manage</MoreLink>}>
               {d.automations.map((a) => (
