@@ -124,6 +124,11 @@ model Message {
   availableAt  DateTime  @default(now())
   createdAt    DateTime  @default(now())
   sentAt       DateTime?
+  deliveredAt  DateTime? // from Meta's delivery report
+  readAt       DateTime?
+  billable     Boolean?  // Meta's pricing on the delivery report: charged or free
+  pricingCategory String? // marketing | utility | authentication | service
+  pricingType  String?   // regular | free_customer_service | free_entry_point
   campaignId   String?
   riskCheck    Boolean   @default(false) // decide OTP vs buttons just before sending
   locale       String? // customer language from the order

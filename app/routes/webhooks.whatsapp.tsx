@@ -47,7 +47,13 @@ const REPLY: Record<ReplyAction, { tag: string; text: (order: string) => string 
 
 type Value = {
   metadata?: { phone_number_id?: string };
-  statuses?: { id: string; status: string; errors?: { title?: string; message?: string }[] }[];
+  statuses?: {
+    id: string;
+    status: string;
+    timestamp?: string; // unix seconds
+    errors?: { title?: string; message?: string }[];
+    pricing?: { billable?: boolean; category?: string; type?: string };
+  }[];
   messages?: (Inbound & { id?: string; button?: { payload?: string; text?: string } })[];
   // message_template_status_update
   event?: string;
@@ -87,6 +93,14 @@ async function handleStatus(s: NonNullable<Value["statuses"]>[number]) {
   await db.chatMessage.updateMany({ where: { wamid: s.id }, data: { status: s.status } });
   const msg = await db.message.findUnique({ where: { wamid: s.id } });
   if (!msg) return;
+  // Delivery times and Meta's charge for the Logs (each report can arrive out of order).
+  const at = s.timestamp ? new Date(Number(s.timestamp) * 1000) : new Date();
+  const details = {
+    ...(s.status === "delivered" && !msg.deliveredAt ? { deliveredAt: at } : {}),
+    ...(s.status === "read" && !msg.readAt ? { readAt: at, ...(msg.deliveredAt ? {} : { deliveredAt: at }) } : {}),
+    ...(s.pricing ? { billable: s.pricing.billable ?? null, pricingCategory: s.pricing.category ?? null, pricingType: s.pricing.type ?? null } : {}),
+  };
+  if (Object.keys(details).length) await db.message.update({ where: { id: msg.id }, data: details });
   if (s.status === "failed") {
     const err = s.errors?.[0];
     await db.message.update({

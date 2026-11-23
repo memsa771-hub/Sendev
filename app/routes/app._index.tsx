@@ -215,7 +215,7 @@ export default function Home() {
   return (
     <s-page heading={t("Dashboard")}>
       <s-button slot="primary-action" variant="primary" href="/app/campaigns/new">New campaign</s-button>
-      <s-button slot="secondary-actions" href="/app/messages">Message log</s-button>
+      <s-button slot="secondary-actions" href="/app/settings/logs">Message logs</s-button>
 
       <Mfs>
         <p className="muted">Order confirmation, COD verification and cart recovery over WhatsApp.</p>
@@ -286,7 +286,7 @@ export default function Home() {
                     </tbody>
                   </table>
                 </div>
-                <div className="pad" style={{ borderTop: "1px solid var(--line)", paddingBlock: 12 }}><MoreLink to="/app/messages">View all messages</MoreLink></div>
+                <div className="pad" style={{ borderTop: "1px solid var(--line)", paddingBlock: 12 }}><MoreLink to="/app/settings/logs">View all messages</MoreLink></div>
               </>
             ) : (
               <Empty title="No orders yet">When a customer places an order with a phone number, their WhatsApp confirmation shows up here.</Empty>
