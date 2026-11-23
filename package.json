@@ -4,7 +4,7 @@
   "scripts": {
     "build": "react-router build",
     "dev": "shopify app dev",
-    "dev:local": "shopify app dev --use-localhost",
+    "dev:local": "shopify app dev --use-localhost --config local",
     "config:link": "shopify app config link",
     "generate": "shopify app generate",
     "deploy": "shopify app deploy",

@@ -1,0 +1,24 @@
+# Config for `npm run dev:local` (no tunnel). Same app as shopify.app.toml, but without webhook
+# subscriptions: Shopify rejects localhost webhook addresses, and nothing can reach localhost anyway.
+# Keep scopes and the rest in step with shopify.app.toml.
+
+# Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
+
+client_id = "9aae3ff22be0f42b2b42eb2dcd19ecb8"
+application_url = "https://example.com"
+embedded = true
+name = "Sendev: Smart WA Automation"
+
+[access_scopes]
+# read_orders: confirmations; write_orders: tag orders after a WhatsApp reply;
+# read_fulfillments: shipping updates.
+scopes = "read_orders,write_orders,read_fulfillments,read_customers,write_customers,write_discounts,read_products,read_returns,write_returns"
+
+[webhooks]
+api_version = "2027-01"
+
+[auth]
+redirect_urls = [ "https://example.com/api/auth" ]
+
+[build]
+automatically_update_urls_on_dev = true

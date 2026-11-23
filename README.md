@@ -24,7 +24,7 @@ Open the app from the dev store's admin (Apps → Sendev: Smart WA Automation). 
 | Command | What it does |
 |---|---|
 | `npm run dev` | Shopify CLI dev server with tunnel |
-| `npm run dev:local` | Dev server on this computer only, no tunnel. Pages work in Shopify admin; webhooks (new orders, WhatsApp replies) can't reach it |
+| `npm run dev:local` | Dev server on this computer only, no tunnel (uses `shopify.app.local.toml`, which has no webhooks). Pages work in Shopify admin; webhooks (new orders, WhatsApp replies) can't reach it |
 | `npm run build` / `npm start` | Production build / serve |
 | `npm run typecheck` | Route types + TypeScript |
 | `npm run lint` | ESLint |
