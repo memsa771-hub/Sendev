@@ -8,7 +8,8 @@ import { hasFeature } from "../whatsapp/plans.server";
 import { getShopTimezone } from "../whatsapp/shop.server";
 import { formatDateTime, todayIn, zonedTimeToUtc } from "../whatsapp/time";
 import { resendMessages } from "../whatsapp/queue.server";
-import { MESSAGE_STATUSES, MESSAGE_TYPES, describeMessages, messageStatusWhere, messageTypeWhere, messagesCsv } from "../whatsapp/logs.server";
+import { describeMessages, messageStatusWhere, messageTypeWhere, messagesCsv } from "../whatsapp/logs.server";
+import { MESSAGE_STATUSES, MESSAGE_TYPES } from "../whatsapp/logFilters";
 import { useT, useToast } from "../components/admin";
 import { Mfs, WhatsAppTabs } from "../components/mfs";
 

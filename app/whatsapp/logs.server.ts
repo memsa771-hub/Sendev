@@ -9,15 +9,8 @@ import { listTemplates, type MetaTemplate } from "./metaTemplates";
 import { TEMPLATES } from "./templates";
 import { WINDOW_MS } from "./inbox.server";
 
-export const MESSAGE_TYPES: [string, string][] = [
-  ["", "Type"], ["confirmation", "Order confirmation"], ["cod", "COD verification"], ["shipping", "Shipped"],
-  ["cart", "Cart reminder"], ["campaign", "Campaign"], ["review", "Review request"], ["rule", "Automation rule"],
-];
-
-export const MESSAGE_STATUSES: [string, string][] = [
-  ["", "Status"], ["queued", "Queued"], ["processing", "Sending"], ["sent", "Sent"], ["delivered", "Delivered"],
-  ["read", "Read"], ["failed", "Failed"], ["cancelled", "Cancelled"], ["replied", "Customer replied"],
-];
+export { MESSAGE_STATUSES, MESSAGE_TYPES } from "./logFilters";
+import { MESSAGE_STATUSES } from "./logFilters";
 
 export function messageTypeWhere(t: string | null): Prisma.MessageWhereInput {
   switch (t) {
