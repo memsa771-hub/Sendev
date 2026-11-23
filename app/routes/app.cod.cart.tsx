@@ -6,29 +6,31 @@ import db from "../db.server";
 import { getSettings, updateSettings } from "../whatsapp/settings.server";
 import { getShopName } from "../whatsapp/shop.server";
 import { TEMPLATES } from "../whatsapp/templates";
-import { formatMoney } from "../whatsapp/logic";
+import { CART_DELAY_OPTIONS, cartHours, formatMoney } from "../whatsapp/logic";
+import { getCatalog } from "../whatsapp/platform.server";
 import { hasFeature } from "../whatsapp/plans.server";
 import { Bubble, FormSaveBar, Phone, checked, fill, useDraft, useToast, val, useT, LockedBanner } from "../components/admin";
-import { Badge, Card, Empty, Kpi, Kpis, Mfs, OrderTabs, Track, type BadgeTone } from "../components/mfs";
+import { Kpi, Kpis, Mfs, OrderTabs } from "../components/mfs";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
   const since = new Date(Date.now() - 30 * 86_400_000);
-  const [s, storeName, month, recent] = await Promise.all([
+  const [s, storeName, month, defaults] = await Promise.all([
     getSettings(shop),
     getShopName(shop, admin),
     db.checkout.findMany({ where: { shop, abandonedAt: { gte: since } }, select: { status: true, total: true, currency: true, messagesSent: true } }),
-    db.checkout.findMany({ where: { shop, status: { not: "skipped" } }, orderBy: { abandonedAt: "desc" }, take: 10 }),
+    getCatalog("catalog_cart_hours"),
   ]);
   const messaged = month.filter((c) => c.messagesSent > 0);
   const recovered = month.filter((c) => c.status === "recovered");
   return {
     s: {
       cartStep1: s.cartStep1, cartStep2: s.cartStep2, cartStep3: s.cartStep3,
-      cartDiscount2: String(s.cartDiscount2), cartDiscount3: String(s.cartDiscount3),
+      cartDiscounts: s.cartDiscounts, cartDiscount2: String(s.cartDiscount2), cartDiscount3: String(s.cartDiscount3),
     },
-    step3Hours: s.cartStep3Hours,
+    // Each step's delay, and the choices for it (the current value is always offered).
+    delays: cartHours(s, defaults).map((h, i) => ({ value: String(h), options: [...new Set([...CART_DELAY_OPTIONS[i], h])].sort((a, b) => a - b) })),
     locked: !(await hasFeature(shop, "cart")),
     storeName,
     kpis: {
@@ -37,10 +39,6 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       abandoned: month.length,
       reachable: month.filter((c) => c.status !== "skipped").length,
     },
-    carts: recent.map((c) => ({
-      id: c.id, name: c.customerName || "Customer", value: formatMoney(String(c.total), c.currency),
-      at: c.abandonedAt.toISOString(), status: c.status, steps: c.stepsDone, sent: c.messagesSent, code: c.lastCode,
-    })),
   };
 };
 
@@ -48,42 +46,41 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const { session } = await authenticate.admin(request);
   const b = (await request.json()) as Record<string, unknown>;
   const pct = (v: unknown) => Number.isInteger(Number(v)) && Number(v) >= 1 && Number(v) <= 90;
-  if ((b.cartStep2 && !pct(b.cartDiscount2)) || (b.cartStep3 && !pct(b.cartDiscount3))) {
+  if (b.cartDiscounts && ((b.cartStep2 && !pct(b.cartDiscount2)) || (b.cartStep3 && !pct(b.cartDiscount3)))) {
     return { saved: false, error: "Discounts must be a whole number from 1 to 90." };
   }
-  await getSettings(session.shop);
+  const hours = [Number(b.hours1), Number(b.hours2), Number(b.hours3)];
+  if (hours.some((h) => !Number.isInteger(h) || h < 1 || h > 168) || !(hours[0] < hours[1] && hours[1] < hours[2])) {
+    return { saved: false, error: "Each reminder must come after the one before it." };
+  }
+  const current = await getSettings(session.shop);
+  const defaults = await getCatalog("catalog_cart_hours");
   await updateSettings(session.shop, {
       cartStep1: Boolean(b.cartStep1), cartStep2: Boolean(b.cartStep2), cartStep3: Boolean(b.cartStep3),
+      cartDiscounts: Boolean(b.cartDiscounts),
+      // A delay equal to the platform default stays "default", so Ops changes still reach this shop.
+      cartStep1Hours: hours[0] === (defaults[0] ?? 1) && current.cartStep1Hours === null ? null : hours[0],
+      cartStep2Hours: hours[1] === (defaults[1] ?? 24) && current.cartStep2Hours === null ? null : hours[1],
+      cartStep3Hours: hours[2] === (defaults[2] ?? 48) && current.cartStep3Hours === 48 ? 48 : hours[2],
       ...(pct(b.cartDiscount2) ? { cartDiscount2: Number(b.cartDiscount2) } : {}),
       ...(pct(b.cartDiscount3) ? { cartDiscount3: Number(b.cartDiscount3) } : {}),
     });
   return { saved: true, error: null };
 };
 
-const ago = (iso: string) => {
-  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
-  if (m < 60) return `${m} min ago`;
-  if (m < 48 * 60) return `${Math.round(m / 60)} hours ago`;
-  return `${Math.round(m / 1440)} days ago`;
-};
-
-function cartStatus(c: { status: string; steps: number; sent: number; code: string | null }): [BadgeTone, string] {
-  if (c.status === "recovered") return ["yes", c.code ? `Recovered · ${c.code}` : "Recovered"];
-  if (c.status === "completed") return ["yes", "Bought without a reminder"];
-  if (c.status === "lost") return ["no", "Lost"];
-  if (!c.sent) return ["", "Waiting for reminder 1"];
-  return ["info", `Reminder ${c.steps} sent${c.code ? ` · ${c.code}` : ""}`];
-}
-
 const badPct = (v: string) => !/^\d+$/.test(v) || Number(v) < 1 || Number(v) > 90;
+
+const hoursLabel = (h: number) => (h % 24 === 0 && h >= 24 ? `${h / 24} day${h === 24 ? "" : "s"} (${h} hours)` : `${h} hour${h === 1 ? "" : "s"}`);
 
 export default function Cart() {
   const t = useT();
-  const { s: initial, step3Hours, storeName, kpis, carts, locked } = useLoaderData<typeof loader>();
+  const { s: loaded, delays, storeName, kpis, locked } = useLoaderData<typeof loader>();
+  const initial = { ...loaded, hours1: delays[0].value, hours2: delays[1].value, hours3: delays[2].value };
   const { draft: s, set, dirty, discard } = useDraft(initial);
   const fetcher = useFetcher<typeof action>();
   const toast = useToast();
-  const invalid = (s.cartStep2 && badPct(s.cartDiscount2)) || (s.cartStep3 && badPct(s.cartDiscount3));
+  const order = Number(s.hours1) < Number(s.hours2) && Number(s.hours2) < Number(s.hours3);
+  const invalid = !order || (s.cartDiscounts && ((s.cartStep2 && badPct(s.cartDiscount2)) || (s.cartStep3 && badPct(s.cartDiscount3))));
 
   useEffect(() => {
     if (fetcher.state !== "idle" || !fetcher.data) return;
@@ -91,10 +88,17 @@ export default function Cart() {
     else if (fetcher.data.error) toast(fetcher.data.error, true);
   }, [fetcher.state, fetcher.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const steps = [
+    { on: s.cartStep1, key: "cartStep1" as const, hours: "hours1" as const, title: "Reminder 1", text: "“Still thinking it over? Your cart is saved.” A friendly nudge with a link back to the cart." },
+    { on: s.cartStep2, key: "cartStep2" as const, hours: "hours2" as const, title: "Reminder 2", text: s.cartDiscounts ? "Reminder with a discount code only this customer can use, valid for 48 hours." : "A second reminder with the cart link." },
+    { on: s.cartStep3, key: "cartStep3" as const, hours: "hours3" as const, title: "Reminder 3 · final", text: s.cartDiscounts ? "Final reminder with a bigger discount that expires in 2 hours. After this the cart counts as lost." : "Final reminder. After this the cart counts as lost." },
+  ];
+  const previewDiscount = s.cartDiscounts && s.cartStep2;
+
   return (
     <s-page heading={t("Orders & COD")}>
       <OrderTabs />
-      <s-paragraph color="subdued">{"Remind shoppers who left without paying, with a personal discount code."}</s-paragraph>
+      <s-paragraph color="subdued">{"Remind shoppers who left without paying, up to three times, with a link back to their cart."}</s-paragraph>
       <FormSaveBar id="cart-save" open={dirty} saving={fetcher.state !== "idle"} onDiscard={discard}
         onSave={() => !invalid && fetcher.submit(s, { method: "post", encType: "application/json" })} />
 
@@ -109,72 +113,57 @@ export default function Cart() {
 
       <s-section heading="Reminder sequence">
         <s-stack gap="base">
-          <s-switch label="Step 1 · 1 hour after the cart is abandoned" checked={s.cartStep1}
-            details="“Still thinking it over? Your cart is saved.” A friendly nudge, no discount."
-            onChange={(e) => set({ cartStep1: checked(e) })} />
-          <s-divider />
-          <s-switch label="Step 2 · 24 hours" checked={s.cartStep2}
-            details="Reminder with a discount code that only this customer can use, valid for 48 hours."
-            onChange={(e) => set({ cartStep2: checked(e) })} />
-          {s.cartStep2 && (
-            <s-number-field label="Step 2 discount" suffix="%" min={1} max={90} value={s.cartDiscount2} inputMode="numeric"
-              error={badPct(s.cartDiscount2) ? "Enter a whole number from 1 to 90" : undefined}
-              onInput={(e) => set({ cartDiscount2: val(e) })} />
-          )}
-          <s-divider />
-          <s-switch label={`Step 3 · ${step3Hours} hours, final reminder`} checked={s.cartStep3}
-            details="A bigger discount that expires in 2 hours. After this the cart counts as lost."
-            onChange={(e) => set({ cartStep3: checked(e) })} />
-          {s.cartStep3 && (
-            <s-number-field label="Step 3 discount" suffix="%" min={1} max={90} value={s.cartDiscount3} inputMode="numeric"
-              error={badPct(s.cartDiscount3) ? "Enter a whole number from 1 to 90" : undefined}
-              onInput={(e) => set({ cartDiscount3: val(e) })} />
+          <s-paragraph color="subdued">Turn each reminder on or off and choose when it goes out, counted from when the cart was abandoned.</s-paragraph>
+          {steps.map((st, i) => (
+            <s-stack key={st.key} gap="small">
+              {i > 0 && <s-divider />}
+              <s-switch label={`${st.title} · ${hoursLabel(Number(s[st.hours]))} after`} checked={st.on} details={st.text}
+                onChange={(e) => set({ [st.key]: checked(e) })} />
+              {st.on && (
+                <s-select label="Send after" value={s[st.hours]} error={!order && i > 0 && Number(s[st.hours]) <= Number(s[steps[i - 1].hours]) ? "Must be later than the reminder before it" : undefined}
+                  onChange={(e) => set({ [st.hours]: val(e) })}>
+                  {delays[i].options.map((h) => <s-option key={h} value={String(h)}>{hoursLabel(h)}</s-option>)}
+                </s-select>
+              )}
+            </s-stack>
+          ))}
+        </s-stack>
+      </s-section>
+
+      <s-section heading="Discount code">
+        <s-stack gap="base">
+          <s-switch label="Add a discount code to reminders 2 and 3" checked={s.cartDiscounts}
+            details="Off by default. When on, each shopper gets their own single-use code, created under Discounts in Shopify."
+            onChange={(e) => set({ cartDiscounts: checked(e) })} />
+          {s.cartDiscounts && (
+            <s-stack direction="inline" gap="base">
+              {s.cartStep2 && (
+                <s-number-field label="Reminder 2 discount" suffix="%" min={1} max={90} value={s.cartDiscount2} inputMode="numeric"
+                  error={badPct(s.cartDiscount2) ? "Enter a whole number from 1 to 90" : undefined} onInput={(e) => set({ cartDiscount2: val(e) })} />
+              )}
+              {s.cartStep3 && (
+                <s-number-field label="Reminder 3 discount" suffix="%" min={1} max={90} value={s.cartDiscount3} inputMode="numeric"
+                  error={badPct(s.cartDiscount3) ? "Enter a whole number from 1 to 90" : undefined} onInput={(e) => set({ cartDiscount3: val(e) })} />
+              )}
+            </s-stack>
           )}
         </s-stack>
       </s-section>
 
-      <Mfs>
-        <Card title="Recent abandoned carts" sub="Each dash is one reminder: 1 hour, 24 hours, 48 hours">
-          {carts.length ? (
-            <div className="tbl-wrap">
-              <table className="tbl">
-                <thead><tr><th>Customer</th><th className="r">Cart value</th><th>Reminders</th><th>Status</th><th className="r">Abandoned</th></tr></thead>
-                <tbody>
-                  {carts.map((c) => {
-                    const [tone, label] = cartStatus(c);
-                    const end = c.status === "recovered" ? "y" : c.status === "lost" ? "n" : "h";
-                    const sent = Math.min(c.steps, c.sent);
-                    return (
-                      <tr key={c.id}>
-                        <td style={{ fontWeight: 500 }}>{c.name}</td>
-                        <td className="r num">{c.value}</td>
-                        <td><Track steps={[0, 1, 2].map((k) => (k < sent ? (k === sent - 1 ? end : "y") : "")) as ("y" | "h" | "n" | "")[]} /></td>
-                        <td><Badge tone={tone}>{label}</Badge></td>
-                        <td className="r small faint">{ago(c.at)}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <Empty title="No abandoned carts yet">Carts left by shoppers who opted in to WhatsApp show up here, with each reminder they received.</Empty>
-          )}
-        </Card>
-      </Mfs>
-
-      <s-section heading="Preview · step 2" slot="aside">
+      <s-section heading={previewDiscount ? "Preview · reminder 2" : "Preview · reminder"} slot="aside">
         <Phone name={storeName}>
-          <Bubble>{fill(TEMPLATES.cart_reminder_discount.body, ["Umar", storeName, "PKR 4,280.00", "2 x Blue Shirt", "WA7K2M9Q", s.cartDiscount2, "48", "https://…/checkouts/…"])}</Bubble>
+          <Bubble>{previewDiscount
+            ? fill(TEMPLATES.cart_reminder_discount.body, ["Umar", storeName, "PKR 4,280.00", "2 x Blue Shirt", "WA7K2M9Q", s.cartDiscount2, "48", "https://…/checkouts/…"])
+            : fill(TEMPLATES.cart_reminder.body, ["Umar", storeName, "PKR 4,280.00", "2 x Blue Shirt", "https://…/checkouts/…"])}</Bubble>
         </Phone>
       </s-section>
 
       <s-section heading="How it works" slot="aside">
         <s-unordered-list>
           <s-list-item>Only shoppers whose WhatsApp marketing consent is “Subscribed” in Shopify get reminders.</s-list-item>
-          <s-list-item>Codes are single-use, for one customer, and appear under Discounts in Shopify.</s-list-item>
-          <s-list-item>Shoppers who buy anyway get no more reminders.</s-list-item>
-          <s-list-item>Replying STOP unsubscribes them in Shopify. Shopify&apos;s own abandoned-checkout email keeps working.</s-list-item>
+          <s-list-item>Shoppers who buy, or reply STOP, get no more reminders.</s-list-item>
+          {s.cartDiscounts && <s-list-item>Codes are single-use, for one customer, and appear under Discounts in Shopify.</s-list-item>}
+          <s-list-item>Shopify&apos;s own abandoned-checkout email keeps working.</s-list-item>
         </s-unordered-list>
       </s-section>
     </s-page>

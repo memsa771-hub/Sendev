@@ -8,14 +8,17 @@ import { listTemplates } from "../whatsapp/metaTemplates";
 import { getSettings, updateSettings } from "../whatsapp/settings.server";
 import { Empty, LockedBanner, checked, useT, useToast, val } from "../components/admin";
 import { hasFeature } from "../whatsapp/plans.server";
+import { cartHours } from "../whatsapp/logic";
+import { getCatalog } from "../whatsapp/platform.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
   const shop = session.shop;
-  const [s, rules, conn] = await Promise.all([
+  const [s, rules, conn, cartDefaults] = await Promise.all([
     getSettings(shop),
     db.automationRule.findMany({ where: { shop }, orderBy: { createdAt: "asc" } }),
     getConnection(shop),
+    getCatalog("catalog_cart_hours"),
   ]);
   const meta = conn ? await listTemplates({ ...conn, version: GRAPH_VERSION }).catch(() => []) : [];
   const templates = meta
@@ -26,7 +29,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       ruleVip: s.ruleVip, vipAmount: String(s.vipAmount),
       confirmEnabled: s.confirmEnabled, codReminders: s.retries > 0, cartStep1: s.cartStep1, cartStep2: s.cartStep2, cartStep3: s.cartStep3, reviewEnabled: s.reviewEnabled,
     },
-    built: { retries: s.retries, wait: s.retryWaitHours, cart3Hours: s.cartStep3Hours, reviewDays: s.reviewDelayDays },
+    built: { retries: s.retries, wait: s.retryWaitHours, cartHours: cartHours(s, cartDefaults), cartDiscounts: s.cartDiscounts, reviewDays: s.reviewDelayDays },
     rules: rules.map((r) => ({ id: r.id, name: r.name, trigger: r.trigger, field: r.field, op: r.op, value: r.value, action: r.action, template: r.template, tag: r.tag, active: r.active, lastError: r.lastError })),
     templates,
     locked: !(await hasFeature(shop, "automations")),
@@ -74,6 +77,8 @@ const TRIGGER: Record<string, string> = { order_created: "Order placed", order_t
 const FIELD: Record<string, string> = { total: "Order value", tag: "Tag", city: "City", payment: "Payment" };
 const blank = { name: "", trigger: "order_created", field: "", op: "gt", value: "", action: "send", template: "", tag: "" };
 
+const hrs = (h: number) => `${h} hour${h === 1 ? "" : "s"}`;
+
 export default function Automations() {
   const t = useT();
   const { s, built, rules, templates, locked } = useLoaderData<typeof loader>();
@@ -106,9 +111,9 @@ export default function Automations() {
             [
               ["confirmEnabled", "Order placed → send confirmation", "Every new order gets a WhatsApp confirmation. Off means no order messages at all.", "/app/cod"],
               ["codReminders", "COD with no reply → send a reminder", `${Math.max(built.retries, 1)} reminder(s), every ${built.wait} hours`, "/app/settings/reminders"],
-              ["cartStep1", "Cart abandoned 1 hour → reminder", "A plain nudge, no discount.", "/app/cod/cart"],
-              ["cartStep2", "Cart abandoned 24 hours → reminder with discount", "Single-use discount code for this customer.", "/app/cod/cart"],
-              ["cartStep3", `Cart abandoned ${built.cart3Hours} hours → final reminder`, "Last reminder with a bigger discount.", "/app/cod/cart"],
+              ["cartStep1", `Cart abandoned ${hrs(built.cartHours[0])} → reminder`, "A friendly nudge with a link back to the cart.", "/app/cod/cart"],
+              ["cartStep2", `Cart abandoned ${hrs(built.cartHours[1])} → reminder`, built.cartDiscounts ? "Includes a single-use discount code for this customer." : "A second reminder with the cart link.", "/app/cod/cart"],
+              ["cartStep3", `Cart abandoned ${hrs(built.cartHours[2])} → final reminder`, built.cartDiscounts ? "Last reminder with a bigger discount." : "Last reminder before the cart counts as lost.", "/app/cod/cart"],
               ["reviewEnabled", "Order shipped → ask for a review", `${built.reviewDays} days after shipping.`, "/app/settings/reviews"],
             ] as const
           ).map(([key, title, detail, href], i) => (

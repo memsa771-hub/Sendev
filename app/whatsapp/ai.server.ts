@@ -10,6 +10,8 @@ import { decrypt } from "./crypto.server";
 import { FEATURE_LABEL, INCLUDED_EVERYWHERE, PLANS, PLAN_FEATURES, PLAN_INFO } from "./plans";
 import { planStatus } from "./plans.server";
 import { getSettings } from "./settings.server";
+import { cartHours } from "./logic";
+import { getCatalog } from "./platform.server";
 import { storeReports } from "./storeReports.server";
 
 export const FREE_QUESTIONS = 100;
@@ -32,7 +34,7 @@ It confirms orders on WhatsApp through Meta's official Cloud API, verifies cash-
 PAGES (left menu inside Shopify admin: Dashboard, Orders & COD with a Cart recovery tab, Campaigns, Automations, AI Command, Analytics, Settings, Inbox):
 - Home: setup checklist, 30-day numbers, recent orders with progress dashes (sent, delivered, read, replied), plan usage, send a test message.
 - Orders & COD: turn confirmations on or off; COD mode (Yes / No / Change buttons, or confirmation only); cancel the Shopify order when the customer taps No; auto-cancel after no reply (hours); verification code for high-risk COD orders; pay-now link; order tags; live phone preview.
-- Orders & COD → Cart recovery tab: three reminders (1 hour, 24 hours with a discount, 48 hours final with a bigger discount); single-use discount code per customer; only to customers who opted in at checkout; stops when they buy or reply STOP.
+- Orders & COD → Cart recovery tab: up to three reminders; the merchant turns each on or off and picks when it goes out (defaults 1, 24 and 48 hours after the cart was abandoned); discount codes on reminders 2 and 3 are optional and off by default (single-use, one per customer, percent set by the merchant); only to customers who opted in at checkout; stops when they buy or reply STOP.
 - Campaigns: send an approved Marketing template to a Shopify customer segment, now or later (date picker, 12-hour time, store time zone). Only customers whose WhatsApp marketing consent is Subscribed receive it.
 - Inbox: conversations that need a person (Change requests, unhappy reviews, questions). Assign to me, reply inside WhatsApp's 24-hour window, or reopen with a follow-up template.
 - Automations: one switch per message rule (order confirmation, COD reminder, the three cart reminders, review request some days after shipping), plus the VIP tag rule and custom rules (when an order is placed or tagged, if a condition is met, send a template or add a tag).
@@ -104,7 +106,7 @@ async function shopSetup(shop: string) {
     whatsapp: { connected: Boolean(conn), usingOwnNumber: own > 0 },
     paused: { suspendedByPlatform: s.suspended },
     orders: { confirmations: s.confirmEnabled, codButtons: s.codVerify, cancelOnNo: s.cancelOnNo, autoCancelAfterHours: s.cancelAfterHours || "never", codReminders: s.retries, hoursBetweenReminders: s.retryWaitHours, highRiskCode: s.codOtpHighRisk, payNowLink: s.payLinkOffer },
-    cart: { step1Hour: s.cartStep1, step24Hours: s.cartStep2, stepFinal: s.cartStep3, finalStepHours: s.cartStep3Hours, discount24h: `${s.cartDiscount2}%`, discountFinal: `${s.cartDiscount3}%` },
+    cart: { reminder1: s.cartStep1, reminder2: s.cartStep2, reminder3: s.cartStep3, hoursAfterAbandonment: cartHours(s, await getCatalog("catalog_cart_hours")), discountCodes: s.cartDiscounts ? { reminder2: `${s.cartDiscount2}%`, reminder3: `${s.cartDiscount3}%` } : "off" },
     reviews: { reviewRequests: s.reviewEnabled, daysAfterShipping: s.reviewDelayDays, productSuggestions: s.crossSell },
     selfService: { returns: s.ssReturns, changeAddress: s.ssAddress, orderAgain: s.ssReorder },
     automations: { vipTag: s.ruleVip, vipAbove: s.vipAmount },

@@ -189,6 +189,17 @@ export function parseButtonPayload(payload: string): { action: ReplyAction; mess
 
 /** Hours after abandonment for reminder steps 1, 2 and 3. */
 export const CART_STEP_HOURS = [1, 24, 48];
+
+/** Delays a merchant can pick for each cart reminder, in hours after the cart was abandoned. */
+export const CART_DELAY_OPTIONS = [[1, 2, 3, 6, 12], [12, 24, 36, 48], [48, 72, 96, 120]];
+
+/**
+ * The three reminder delays for a shop: the merchant's choice, else the platform default (Ops > Configuration).
+ * Step 3 keeps its old rule: 48 means "use the platform default", anything else is the shop's own (merchant or Ops).
+ */
+export function cartHours(s: { cartStep1Hours: number | null; cartStep2Hours: number | null; cartStep3Hours: number }, defaults: number[] = CART_STEP_HOURS) {
+  return [s.cartStep1Hours ?? defaults[0] ?? 1, s.cartStep2Hours ?? defaults[1] ?? 24, s.cartStep3Hours === 48 ? defaults[2] ?? 48 : s.cartStep3Hours];
+}
 /** After this, an unrecovered cart counts as lost. */
 export const CART_LOST_HOURS = 72;
 

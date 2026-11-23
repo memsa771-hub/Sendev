@@ -3,7 +3,7 @@
 import db from "../db.server";
 import { unauthenticated } from "../shopify.server";
 import { getConnection } from "./config.server";
-import { CART_STEP_HOURS, buildTemplateMessage, buttonPayload, cartDue, discountCode, formatMoney, normalizePhone } from "./logic";
+import { buildTemplateMessage, buttonPayload, cartDue, cartHours, discountCode, formatMoney, normalizePhone } from "./logic";
 import { enqueue, PRIORITY } from "./queue.server";
 import { getSettings } from "./settings.server";
 import { getShopName } from "./shop.server";
@@ -40,8 +40,7 @@ async function cartRecoveryForShop(shop: string, now: Date) {
   const s = await getSettings(shop);
   const enabled = [s.cartStep1, s.cartStep2, s.cartStep3];
   if (s.suspended || s.killCart || !enabled.some(Boolean) || !(await getConnection(shop)) || !(await hasFeature(shop, "cart"))) return;
-  const cat = await getCatalog("catalog_cart_hours");
-  const hours = [cat[0] ?? CART_STEP_HOURS[0], cat[1] ?? CART_STEP_HOURS[1], s.cartStep3Hours === 48 ? cat[2] ?? 48 : s.cartStep3Hours];
+  const hours = cartHours(s, await getCatalog("catalog_cart_hours"));
 
   const checkouts = await recentAbandonedCheckouts(shop, new Date(now.getTime() - 4 * 86_400_000));
   let storeName: string | null = null;
@@ -118,14 +117,15 @@ async function sendCartStep(
   row: { id: string; customerId: string | null; customerName: string | null; phone: string | null; total: number; currency: string; url: string; items: string | null },
   step: number,
   storeName: string,
-  s: { cartDiscount2: number; cartDiscount3: number },
+  s: { cartDiscounts: boolean; cartDiscount2: number; cartDiscount3: number },
 ) {
   const name = row.customerName || "there";
   const total = formatMoney(String(row.total), row.currency);
   const percent = step === 1 ? s.cartDiscount2 : s.cartDiscount3;
   let code: string | null = null;
 
-  if (step > 0 && row.customerId && percent > 0) {
+  // Discount codes only when the merchant turned them on (off by default); otherwise a plain reminder.
+  if (s.cartDiscounts && step > 0 && row.customerId && percent > 0) {
     code = discountCode();
     const ok = await createCustomerDiscount(shop, row.customerId, code, percent, new Date(Date.now() + STEP_CODE_HOURS[step] * 3_600_000));
     if (!ok) code = null; // fall back to a plain reminder

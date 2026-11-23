@@ -12,6 +12,7 @@ import {
   buttonPayload,
   followUpAction,
   cartDue,
+  cartHours,
   discountCode,
   parseSelfServiceId,
   OPT_OUT,
@@ -269,4 +270,15 @@ test("AI keys: provider from key prefix and platform key choice", async () => {
   assert.equal(detectProvider("AIzaSyAbc"), "gemini");
   assert.equal(detectProvider("AQ.Ab8RN6abc"), "gemini");
   assert.equal(detectProvider("hello"), null);
+});
+
+test("cartHours: merchant delays, else platform defaults; 48 on step 3 means default", () => {
+  const none = { cartStep1Hours: null, cartStep2Hours: null, cartStep3Hours: 48 };
+  assert.deepEqual(cartHours(none), [1, 24, 48]);
+  assert.deepEqual(cartHours(none, [2, 20, 60]), [2, 20, 60]);
+  assert.deepEqual(cartHours({ cartStep1Hours: 3, cartStep2Hours: 36, cartStep3Hours: 96 }, [2, 20, 60]), [3, 36, 96]);
+  // Custom delays move the steps: at 30 hours with reminder 2 set to 36, nothing is due after reminder 1.
+  const now = new Date("2026-01-10T00:00:00Z");
+  const at = new Date(now.getTime() - 30 * 3_600_000);
+  assert.equal(cartDue({ stepsDone: 1, abandonedAt: at }, [true, true, true], now, [3, 36, 96]), null);
 });

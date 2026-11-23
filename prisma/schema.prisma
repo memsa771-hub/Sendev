@@ -63,6 +63,9 @@ model ShopSettings {
   cartStep3        Boolean @default(true)
   cartDiscount2    Int     @default(10)    // percent
   cartDiscount3    Int     @default(15)
+  cartDiscounts    Boolean @default(false) // discount codes on reminders 2 and 3; off unless the merchant turns them on
+  cartStep1Hours   Int?    // merchant's delays; empty = platform default (Ops > Configuration)
+  cartStep2Hours   Int?
   // Self-service menu sent when a customer messages the store
   ssReturns        Boolean @default(true)
   ssAddress        Boolean @default(false)
