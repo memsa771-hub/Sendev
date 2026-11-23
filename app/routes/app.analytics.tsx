@@ -5,8 +5,6 @@ import { planOf } from "../whatsapp/plans.server";
 import { PLAN_FEATURES } from "../whatsapp/plans";
 import { byMessageType, campaignPerformance, cartRecovery, codOutcomes, optIns, topCities, whatsappFunnel } from "../whatsapp/analytics.server";
 import { storeReports } from "../whatsapp/storeReports.server";
-import { displayMoney } from "../whatsapp/display.server";
-import { getSettings } from "../whatsapp/settings.server";
 import { Empty as AdminEmpty, openAdmin, useT } from "../components/admin";
 import { Badge, Bars, Card, Empty, Kpi, Kpis, Mfs, MoreLink, StatList } from "../components/mfs";
 
@@ -21,8 +19,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     byMessageType(shop, days), byMessageType(shop, days, days),
   ]);
   const store = ["sales", "customers", "products"].includes(tab) ? await storeReports(admin, shop, days) : null;
-  const s = await getSettings(shop);
-  const revenueText = await displayMoney(cart.revenueRecovered, cart.currency, s.displayCurrency, `${cart.currency} ${cart.revenueRecovered.toLocaleString()}`);
+  const revenueText = `${cart.currency} ${cart.revenueRecovered.toLocaleString()}`;
   return { locked: false as const, tab, days, funnel, previous, cod, cart, opt, campaigns, cities, types, prevTypes, store, revenueText };
 };
 

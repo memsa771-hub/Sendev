@@ -8,7 +8,6 @@ import { getShopName } from "../whatsapp/shop.server";
 import { TEMPLATES } from "../whatsapp/templates";
 import { formatMoney } from "../whatsapp/logic";
 import { hasFeature } from "../whatsapp/plans.server";
-import { displayMoney } from "../whatsapp/display.server";
 import { Bubble, FormSaveBar, Phone, checked, fill, useDraft, useToast, val, useT, LockedBanner } from "../components/admin";
 import { Badge, Card, Empty, Kpi, Kpis, Mfs, Track, type BadgeTone } from "../components/mfs";
 
@@ -33,7 +32,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     locked: !(await hasFeature(shop, "cart")),
     storeName,
     kpis: {
-      revenue: await displayMoney(recovered.reduce((a, c) => a + c.total, 0), month[0]?.currency ?? "", s.displayCurrency, formatMoney(String(recovered.reduce((a, c) => a + c.total, 0)), month[0]?.currency ?? "")),
+      revenue: formatMoney(String(recovered.reduce((a, c) => a + c.total, 0)), month[0]?.currency ?? ""),
       rate: messaged.length ? Math.round((recovered.length / messaged.length) * 1000) / 10 : 0,
       abandoned: month.length,
       reachable: month.filter((c) => c.status !== "skipped").length,

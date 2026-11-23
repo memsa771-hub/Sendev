@@ -12,14 +12,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   return {
     support: process.env.SUPPORT_EMAIL || null, // set SUPPORT_EMAIL in .env to show the Help section
     items: [
-      { href: "/app/settings/whatsapp", icon: "chat", title: "WhatsApp connection", desc: conn ? "Connected · number, quality rating and account" : "Not connected yet", tone: conn ? "success" : "warning" },
-      { href: "/app/settings/reminders", icon: "clock", title: "Reminders & delivery", desc: `${s.retries ? `${s.retries} reminder${s.retries > 1 ? "s" : ""} every ${s.retryWaitHours}h` : "No reminders"} · send priority and queue` },
+      { href: "/app/settings/whatsapp", icon: "chat", title: "WhatsApp", desc: `${conn ? "Connected" : "Not connected yet"} · ${s.retries ? `${s.retries} reminder${s.retries > 1 ? "s" : ""} every ${s.retryWaitHours}h` : "no reminders"} · logs`, tone: conn ? "success" : "warning" },
       { href: "/app/settings/self-service", icon: "person", title: "Customer self-service", desc: ss.length ? `On: ${ss.join(", ")}` : "Off" },
       { href: "/app/settings/reviews", icon: "star", title: "Reviews & cross-sell", desc: s.reviewEnabled ? `On, ${s.reviewDelayDays} days after shipping` : "Off" },
       { href: "/app/settings/data", icon: "filter", title: "Analytics data", desc: `${s.excludeTestOrders ? "Test orders left out" : "Test orders included"} · ${s.salesMeasure === "net" ? "net sales" : "total sales"}` },
-      { href: "/app/settings/language", icon: "language", title: "Language & currency", desc: s.uiLocale === "en" ? "English" : s.uiLocale },
       { href: "/app/settings/plan", icon: "bill", title: "Plan", desc: "Your plan and billing" },
-      { href: "/app/settings/compliance", icon: "shield-check-mark", title: "Compliance records", desc: "WhatsApp opt-ins and opt-outs, with CSV export" },
       { href: "/app/settings/developer", icon: "code", title: "Webhooks & API", desc: "Shopify webhooks and the Meta callback URL" },
     ],
   };

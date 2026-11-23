@@ -141,3 +141,28 @@
 .mfs .seg button:hover{color:var(--ink)}
 .mfs .seg button.on{background:var(--card);color:var(--ink);box-shadow:var(--ring)}
 .mfs .av{width:34px;height:34px;border-radius:50%;background:var(--brand-soft);color:var(--brand-ink);display:grid;place-items:center;font-size:12px;font-weight:650}
+
+/* Logs (WhatsApp settings): Watix-style filter bar and table */
+.mfs .logbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.mfs .logbar input,.mfs .logbar select{height:38px;min-width:150px;padding:0 12px;border:1px solid #DCDFE3;border-radius:6px;background:#fff;font:inherit;font-size:13.5px;color:var(--ink)}
+.mfs .logbar input[type=date]{min-width:140px}
+.mfs .logbar input::placeholder{color:var(--ink-3)}
+.mfs .logbar input:focus,.mfs .logbar select:focus{outline:2px solid var(--brand-soft);border-color:var(--brand)}
+.mfs .logbar .go{height:38px;padding:0 18px;border:0;border-radius:6px;background:#3F8F5F;color:#fff;font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
+.mfs .logbar .go:hover{background:#357A50}
+.mfs .logbar .plain{height:38px;padding:0 12px;border:1px solid #DCDFE3;border-radius:6px;background:#fff;color:var(--ink-2);font:inherit;font-size:13px;cursor:pointer;display:inline-flex;align-items:center;text-decoration:none}
+.mfs .logbar .plain:disabled{opacity:.6;cursor:default}
+.mfs .logbar .grow{flex:1}
+.mfs .logtbl-wrap{overflow-x:auto;border-radius:6px;border:1px solid #E3E5E8;background:#fff}
+.mfs .logtbl{width:100%;border-collapse:collapse;font-size:13px}
+.mfs .logtbl th{background:#24272A;color:#fff;font-weight:600;text-align:center;padding:11px 12px;white-space:nowrap}
+.mfs .logtbl td{padding:9px 12px;border-bottom:1px solid #E9EBED;color:var(--ink-2);vertical-align:middle}
+.mfs .logtbl tbody tr:nth-child(odd) td{background:#F6F7F8}
+.mfs .logtbl tbody tr:hover td{background:#EEF4F0}
+.mfs .logtbl .c{text-align:center}
+.mfs .logtbl .nowrap{white-space:nowrap}
+.mfs .logtbl .copy{max-width:320px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mfs .logtbl .pill{display:inline-block;min-width:78px;padding:4px 10px;border-radius:5px;font-size:12px;font-weight:600;color:#fff}
+.mfs .logtbl .pill.ok{background:#3F8F5F}
+.mfs .logtbl .pill.no{background:#B4473F}
+.mfs .logtbl input[type=checkbox]{width:15px;height:15px;accent-color:#3F8F5F}

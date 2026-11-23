@@ -89,8 +89,6 @@ model ShopSettings {
   deliveryPriority String  @default("normal")   // high | normal | cost
   ruleVip          Boolean @default(false)
   vipAmount        Float   @default(150)
-  uiLocale         String  @default("en")
-  displayCurrency  String  @default("")
   flowIds          String  @default("{}") // Meta Flow ids: returns, address
   excludeTestOrders Boolean @default(true)  // analytics data filters
   excludeCancelled  Boolean @default(true)

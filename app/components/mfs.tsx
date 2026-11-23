@@ -1,6 +1,6 @@
 // Presentation pieces from MFS-Design.html (styles/embedded.css). Use inside <Mfs> on a Polaris page.
 import type { ReactNode } from "react";
-import { Link } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 
 export type BadgeTone = "yes" | "no" | "hold" | "info" | "brand" | "ai" | "";
 
@@ -87,4 +87,27 @@ export function Bars({ rows, format = (n) => n.toLocaleString() }: { rows: { lab
 
 export function StatList({ rows }: { rows: [ReactNode, ReactNode][] }) {
   return <div className="stat-list">{rows.map(([k, v], i) => <div key={i}><span className="muted">{k}</span><b>{v}</b></div>)}</div>;
+}
+
+/** The WhatsApp settings tabs: connection, reminders & delivery, and logs, as one place. */
+export const WHATSAPP_TABS: [string, string][] = [
+  ["/app/settings/whatsapp", "Connection"],
+  ["/app/settings/reminders", "Reminders & delivery"],
+  ["/app/settings/logs", "Logs"],
+];
+
+export function WhatsAppTabs() {
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  return (
+    <Mfs>
+      <div className="seg" role="tablist" aria-label="WhatsApp settings">
+        {WHATSAPP_TABS.map(([href, label]) => (
+          <button key={href} type="button" role="tab" aria-selected={pathname === href} className={pathname === href ? "on" : ""} onClick={() => navigate(href)}>
+            {label}
+          </button>
+        ))}
+      </div>
+    </Mfs>
+  );
 }

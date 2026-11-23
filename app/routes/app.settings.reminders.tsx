@@ -7,6 +7,7 @@ import { getSettings, updateSettings } from "../whatsapp/settings.server";
 import { flushQueue } from "../whatsapp/queue.server";
 import { getCatalog } from "../whatsapp/platform.server";
 import { FormSaveBar, useDraft, useToast, val, useT } from "../components/admin";
+import { WhatsAppTabs } from "../components/mfs";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
@@ -63,8 +64,9 @@ export default function Reminders() {
   }, [fetcher.state, fetcher.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <s-page heading={t("Reminders & delivery")}>
+    <s-page heading={t("WhatsApp")}>
       <s-link slot="breadcrumb-actions" href="/app/settings">Settings</s-link>
+      <WhatsAppTabs />
       <FormSaveBar id="reminders-save" open={dirty} saving={fetcher.state !== "idle"} onDiscard={discard}
         onSave={() => fetcher.submit(s, { method: "post", encType: "application/json" })} />
 

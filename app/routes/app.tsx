@@ -1,7 +1,8 @@
 import type { HeadersFunction, LinksFunction, LoaderFunctionArgs } from "react-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Outlet, isRouteErrorResponse, useLoaderData, useLocation, useRouteError } from "react-router";
-import { RTL, translate } from "../i18n";
+import { RTL, adminLocale, translate } from "../i18n";
+import { LocaleContext } from "../components/admin";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 
@@ -39,7 +40,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   }
   const [conn, blocked] = await Promise.all([getConnection(session.shop), sendingBlocked(session.shop)]);
   // eslint-disable-next-line no-undef
-  return { preview: isPreview(request), apiKey: process.env.SHOPIFY_API_KEY || "", suspended: settings.suspended, banner: banner?.value || null, uiLocale: settings.uiLocale, connected: !!conn, blocked };
+  return { preview: isPreview(request), apiKey: process.env.SHOPIFY_API_KEY || "", suspended: settings.suspended, banner: banner?.value || null, locale: new URL(request.url).searchParams.get("locale"), connected: !!conn, blocked };
 };
 
 // In the local design preview there is no Shopify admin around the app: load Polaris directly and
@@ -58,8 +59,15 @@ function Shell({ preview, apiKey, children }: { preview: boolean; apiKey: string
 }
 
 export default function App() {
-  const { preview, apiKey, suspended, banner, uiLocale, connected, blocked } = useLoaderData<typeof loader>();
+  const { preview, apiKey, suspended, banner, locale: fromShopify, connected, blocked } = useLoaderData<typeof loader>();
   const { pathname } = useLocation();
+  // Shopify adds ?locale= when it opens the app; later page loads don't carry it, so keep the first one,
+  // and ask App Bridge in the browser as a fallback.
+  const [uiLocale, setUiLocale] = useState(() => adminLocale(fromShopify));
+  useEffect(() => {
+    const fromAdmin = fromShopify ?? (window as unknown as { shopify?: { config?: { locale?: string } } }).shopify?.config?.locale;
+    if (fromAdmin) setUiLocale(adminLocale(fromAdmin));
+  }, [fromShopify]);
   const t = (x: string) => translate(uiLocale, x);
 
   useEffect(() => {
@@ -111,7 +119,9 @@ export default function App() {
               </s-banner>
             </s-box>
           )}
-          <Outlet />
+          <LocaleContext.Provider value={uiLocale}>
+            <Outlet />
+          </LocaleContext.Provider>
         </>
       )}
     </Shell>

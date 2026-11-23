@@ -6,7 +6,8 @@ import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { GRAPH_VERSION, META_APP_SECRET, getConnection } from "../whatsapp/config.server";
 import { encrypt } from "../whatsapp/crypto.server";
-import { useToast } from "../components/admin";
+import { useToast, useT } from "../components/admin";
+import { WhatsAppTabs } from "../components/mfs";
 import { getPhoneInfo } from "../whatsapp/cloudApi.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -74,6 +75,7 @@ const Row = ({ label, children }: { label: string; children: ReactNode }) => (
 );
 
 export default function WhatsAppConnection() {
+  const t = useT();
   const { connected, reachable, phone, wabaId, own, signup } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const toast = useToast();
@@ -116,8 +118,9 @@ export default function WhatsAppConnection() {
     );
 
   return (
-    <s-page heading="WhatsApp connection">
+    <s-page heading={t("WhatsApp")}>
       <s-link slot="breadcrumb-actions" href="/app/settings">Settings</s-link>
+      <WhatsAppTabs />
 
       {connected && !reachable && (
         <s-banner tone="critical" heading="Meta didn't respond">

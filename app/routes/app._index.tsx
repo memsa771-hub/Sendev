@@ -11,7 +11,6 @@ import { listTemplates } from "../whatsapp/metaTemplates";
 import { getSettings } from "../whatsapp/settings.server";
 import { getShopPlan } from "../whatsapp/shop.server";
 import { planStatus } from "../whatsapp/plans.server";
-import { displayMoney } from "../whatsapp/display.server";
 import { openAdmin, useToast, val, useT } from "../components/admin";
 import { Badge, Card, Empty, Kpi, Kpis, Mfs, MoreLink, Track, TrackLegend, type BadgeTone } from "../components/mfs";
 
@@ -79,7 +78,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       cancelRate: pct(cod.filter((m) => m.reply === "cancel" || m.reply === "no_reply").length, cod.length),
       replyRate: pct(cod.filter((m) => m.reply && m.reply !== "no_reply" && m.reply !== "store_cancelled").length, cod.length),
       deliveredRate: pct(sent.filter((m) => REACHED[m.status] >= 2).length, sent.length),
-      recovered: await displayMoney(recovered.reduce((a, c) => a + c.total, 0), recovered[0]?.currency ?? "", settings.displayCurrency, formatMoney(String(recovered.reduce((a, c) => a + c.total, 0)), recovered[0]?.currency ?? "")),
+      recovered: formatMoney(String(recovered.reduce((a, c) => a + c.total, 0)), recovered[0]?.currency ?? ""),
     },
     orders: recent.map((m) => ({ id: m.id, order: m.orderName, customer: m.customerName, cod: m.type === "cod_order_verification", status: m.status, reply: m.reply, error: m.lastError, at: m.createdAt.toISOString() })),
   };

@@ -1,7 +1,6 @@
 // Shared pieces for the embedded admin UI. Layout and controls are Polaris web components
 // (s-page, s-section, ...); only the WhatsApp phone preview has custom styling (styles/whatsapp.css).
-import { useCallback, useState, type ReactNode } from "react";
-import { useRouteLoaderData } from "react-router";
+import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import { SaveBar, useAppBridge } from "@shopify/app-bridge-react";
 import { translate } from "../i18n";
 
@@ -136,10 +135,13 @@ export const openAdmin = (path: string) => () => {
   window.open(`shopify://admin${path}`, "_top");
 };
 
-/** Translates menu and page titles into the merchant's admin language. */
+/** The merchant's Shopify admin language, set by the app layout. */
+export const LocaleContext = createContext("en");
+
+/** Translates menu and page titles into the merchant's Shopify admin language. */
 export function useT() {
-  const data = useRouteLoaderData("routes/app") as { uiLocale?: string } | undefined;
-  return (text: string) => translate(data?.uiLocale ?? "en", text);
+  const locale = useContext(LocaleContext);
+  return (text: string) => translate(locale, text);
 }
 
 /** Shown on a page whose feature isn't in the merchant's plan. The page stays usable to look at. */
