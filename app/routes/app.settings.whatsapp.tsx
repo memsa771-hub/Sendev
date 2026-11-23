@@ -6,9 +6,13 @@ import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { GRAPH_VERSION, META_APP_SECRET, getConnection } from "../whatsapp/config.server";
 import { encrypt } from "../whatsapp/crypto.server";
-import { useToast, useT } from "../components/admin";
+import { useToast, useT, val } from "../components/admin";
 import { WhatsAppTabs } from "../components/mfs";
-import { getPhoneInfo } from "../whatsapp/cloudApi.server";
+import { getPhoneInfo, sendMessage, WhatsAppError } from "../whatsapp/cloudApi.server";
+import { buildTemplateMessage, normalizePhone } from "../whatsapp/logic";
+import { getSettings } from "../whatsapp/settings.server";
+
+const STEP_TEST = 3; // Dashboard setup step "Send yourself a test message" (ShopSettings.setupDone)
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
@@ -35,7 +39,23 @@ async function graph(path: string, token: string, body: object) {
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { session } = await authenticate.admin(request);
-  const b = (await request.json()) as { intent: string; code?: string; wabaId?: string; phoneNumberId?: string };
+  const b = (await request.json()) as { intent: string; code?: string; wabaId?: string; phoneNumberId?: string; phone?: string };
+  if (b.intent === "test") {
+    // Meta's pre-approved hello_world template, to check messages arrive. Ticks the Dashboard setup step.
+    const to = normalizePhone(String(b.phone ?? ""));
+    if (!to) return { ok: false, message: "Enter the number with country code, for example +92 300 1234567" };
+    const conn = await getConnection(session.shop);
+    if (!conn) return { ok: false, message: "Connect WhatsApp first." };
+    try {
+      await sendMessage(conn, buildTemplateMessage(to, "hello_world", "en_US", [], []));
+    } catch (e) {
+      return { ok: false, message: `Meta: ${e instanceof WhatsAppError ? e.message : String(e)}` };
+    }
+    const s = await getSettings(session.shop);
+    const done = new Set(JSON.parse(s.setupDone) as number[]).add(STEP_TEST);
+    await db.shopSettings.update({ where: { shop: session.shop }, data: { setupDone: JSON.stringify([...done]) } });
+    return { ok: true, message: `Test message sent to +${to}` };
+  }
   if (b.intent === "disconnect") {
     await db.wabaConnection.deleteMany({ where: { shop: session.shop } });
     return { ok: true, message: "WhatsApp disconnected" };
@@ -81,6 +101,7 @@ export default function WhatsAppConnection() {
   const toast = useToast();
   const session = useRef<{ wabaId?: string; phoneNumberId?: string }>({});
   const [ready, setReady] = useState(false);
+  const [testPhone, setTestPhone] = useState("");
 
   useEffect(() => {
     if (!signup) return;
@@ -140,7 +161,22 @@ export default function WhatsAppConnection() {
             {own && <s-stack direction="inline" justifyContent="end"><s-button tone="critical" commandFor="disconnect-modal" command="--show">Disconnect</s-button></s-stack>}
           </s-stack>
         </s-section>
-      ) : (
+      ) : null}
+
+      {connected && (
+        <s-section heading="Send a test message">
+          <div id="test" />
+          <s-stack gap="base">
+            <s-paragraph color="subdued">Sends Meta&apos;s ready-made “hello_world” message, to check that messages reach your phone.</s-paragraph>
+            <s-stack direction="inline" gap="base" alignItems="end">
+              <s-text-field label="Your WhatsApp number" placeholder="+92 300 1234567" value={testPhone} onInput={(e) => setTestPhone(val(e))} />
+              <s-button loading={fetcher.state !== "idle"} disabled={!testPhone.trim()} onClick={() => fetcher.submit({ intent: "test", phone: testPhone }, { method: "post", encType: "application/json" })}>Send test</s-button>
+            </s-stack>
+          </s-stack>
+        </s-section>
+      )}
+
+      {!connected && (
         <s-section heading="Connect your WhatsApp Business number">
           <s-stack gap="base">
             <s-paragraph>

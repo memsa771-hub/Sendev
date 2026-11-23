@@ -187,3 +187,20 @@
 .mfs .pager .grow{flex:1}
 .mfs .pager .plain{height:34px;padding:0 12px;border:1px solid #DCDFE3;border-radius:6px;background:#fff;font:inherit;font-size:13px;cursor:pointer;color:var(--ink-2)}
 .mfs .pager .plain:disabled{opacity:.5;cursor:default}
+
+/* Dashboard: COD replies chart, needs-attention rows, automations list */
+.mfs .stackbars{display:flex;align-items:flex-end;gap:3px;height:150px;padding-top:6px}
+.mfs .sb{flex:1;min-width:0;height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:stretch}
+.mfs .sb-col{display:flex;flex-direction:column-reverse;border-radius:3px 3px 0 0;overflow:hidden;min-height:0}
+.mfs .sb-col span{display:block;min-height:2px}
+.mfs .sb-l{height:16px;margin-top:4px;font-size:10.5px;color:var(--ink-3);white-space:nowrap;overflow:visible;text-align:start}
+.mfs .c-yes{background:var(--yes)} .mfs .c-info{background:var(--info)} .mfs .c-no{background:var(--no)} .mfs .c-hold{background:var(--hold)} .mfs .c-wait{background:#C9CDD2}
+.mfs .legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-inline-end:5px;vertical-align:-1px}
+.mfs .att{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 20px;border-top:1px solid var(--line)}
+.mfs .att-n{font-size:18px;font-weight:600;text-align:center;border-radius:8px;padding:4px 0}
+.mfs .att-n.hold{color:var(--hold);background:var(--hold-soft)} .mfs .att-n.no{color:var(--no);background:var(--no-soft)} .mfs .att-n.info{color:var(--info);background:var(--info-soft)}
+.mfs .att-t{font-size:13.5px;color:var(--ink-2)}
+.mfs .auto{display:grid;grid-template-columns:minmax(140px,1fr) 110px minmax(0,1.6fr) auto;gap:12px;align-items:center;padding:11px 20px;border-top:1px solid var(--line)}
+.mfs .auto-n{font-weight:500}
+.mfs .auto-r{font-size:13px}
+@media (max-width:760px){.mfs .auto{grid-template-columns:1fr auto}.mfs .auto-r{grid-column:1/-1}}
