@@ -365,13 +365,14 @@ model AutomationRule {
   id        String   @id @default(cuid())
   shop      String
   name      String
-  trigger   String   // order_created | order_tagged
+  trigger   String   // order_created | order_tagged | order_fulfilled
   field     String?  // total | tag | city | payment
   op        String?  // gt | lt | eq | contains
   value     String?
   action    String   // send | tag
   template  String?  // "name|language"
   tag       String?
+  delayHours Int     @default(0) // wait before sending (send actions only)
   active    Boolean  @default(true)
   lastError String?
   createdAt DateTime @default(now())

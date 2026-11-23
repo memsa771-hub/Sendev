@@ -26,7 +26,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
   const automations = await hasFeature(shop, "automations");
   const vip = automations && settings.ruleVip && amount > settings.vipAmount;
-  if (vip) await tagOrder(shop, order.orderId, ["VIP"]);
+  if (vip) {
+    // Order and customer, so VIP customers can be found and targeted later (Customers, segments, campaigns).
+    await tagOrder(shop, order.orderId, ["VIP"]);
+    if (order.customerId) await tagOrder(shop, order.customerId, ["VIP"]).catch((e) => console.error("[vip] customer tag", e));
+  }
   if (!settings.suspended && automations) {
     const tags = String((payload as { tags?: string }).tags ?? "").split(",").map((t) => t.trim()).filter(Boolean);
     runRules(shop, "order_created", { orderId: order.orderId, orderName: order.orderName, phone: order.phone, customerName: order.customerName, total: amount, tags, city: order.city, isCod: order.isCod, storeName: await getShopName(shop, admin) })

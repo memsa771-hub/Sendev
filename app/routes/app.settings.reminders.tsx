@@ -95,7 +95,7 @@ export default function Reminders() {
             <s-option value="concise">Concise</s-option>
           </s-select>
           <s-select label="Delivery mode" value={s.deliveryPriority} onChange={(e) => set({ deliveryPriority: val(e) })}
-            details="High sends verification codes, delay alerts and VIP orders first. Cost-saving holds cart reminders for a few hours to catch a free WhatsApp window.">
+            details="High sends verification codes and VIP orders first. Cost-saving holds cart reminders for a few hours to catch a free WhatsApp window.">
             <s-option value="high">High</s-option>
             <s-option value="normal">Normal</s-option>
             <s-option value="cost">Cost-saving</s-option>

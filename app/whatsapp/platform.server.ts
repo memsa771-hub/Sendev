@@ -1,7 +1,7 @@
 // Platform-wide options managed from the Ops console, and job health records.
 import db from "../db.server";
 
-export const CATALOG_DEFAULTS = { catalog_retries: [0, 1, 2, 3], catalog_wait: [2, 6, 24], catalog_cart_hours: [1, 24, 48] };
+export const CATALOG_DEFAULTS = { catalog_retries: [0, 1, 2, 3], catalog_wait: [2, 6, 24], catalog_cart_hours: [1, 24, 48], catalog_rule_hours: [0, 1, 24, 48, 72, 168] };
 export type CatalogKey = keyof typeof CATALOG_DEFAULTS;
 
 export async function getCatalog(key: CatalogKey): Promise<number[]> {

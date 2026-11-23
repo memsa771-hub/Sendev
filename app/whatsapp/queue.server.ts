@@ -16,6 +16,7 @@ import { resolveTemplate } from "./templateVersions.server";
 import { getConfig, logJob, runRetention, tracked } from "./platform.server";
 import { hasFeature, sendingBlocked } from "./plans.server";
 import { lastInboundAt, WINDOW_MS } from "./inbox.server";
+import { canMarket } from "./consent.server";
 
 async function windowOpen(shop: string, phone: string) {
   const last = await lastInboundAt(shop, phone);
@@ -122,6 +123,12 @@ async function sendOne(id: string) {
   if (claimed.count !== 1) return;
   let msg = await db.message.findUniqueOrThrow({ where: { id } });
 
+  // A delayed marketing message from an automation rule: the customer may have replied STOP since it was queued.
+  if (msg.type.startsWith("rule:") && msg.pricingCategory === "marketing" && !msg.sentAt && !(await canMarket(msg.shop, msg.toPhone))) {
+    await db.message.update({ where: { id }, data: { status: "cancelled", lastError: "Not sent: the customer opted out of WhatsApp marketing" } });
+    return;
+  }
+
   // Risky COD order: switch to a verification code instead of buttons.
   if (msg.riskCheck && msg.orderId) {
     // Verification-code templates need a business-verified Meta account. Without an approved one,
@@ -184,7 +191,8 @@ export async function logFailed(input: Omit<EnqueueInput, "buttons" | "dependsOn
  */
 export async function flushQueue(shop?: string) {
   const { count } = await db.message.updateMany({
-    where: { status: "queued", ...(shop ? { shop } : {}) },
+    // Automation rules scheduled for later ("2 days after fulfilment") keep their time.
+    where: { status: "queued", ...(shop ? { shop } : {}), NOT: { type: { startsWith: "rule:" }, availableAt: { gt: new Date() } } },
     data: { availableAt: new Date() },
   });
   await processQueue();

@@ -21,7 +21,7 @@ export const PLAN_FEATURES: Record<PlanName, Feature[]> = {
 
 export const FEATURE_LABEL: Record<Feature, string> = {
   cart: "Abandoned cart recovery",
-  automations: "Automation rules (retries, VIP tagging, delay alerts)",
+  automations: "Automation rules (COD reminders, VIP tagging, custom rules)",
   selfservice: "WhatsApp Flows (returns, address correction)",
   otp: "Risk-based OTP verification",
   campaigns: "Broadcast campaigns",
