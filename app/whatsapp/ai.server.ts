@@ -26,7 +26,7 @@ const planLines = PLANS.map((p) => {
 }).join("\n");
 
 /** What the app is and where everything lives, so AI Command can answer how-to questions. */
-const APP_GUIDE = `ABOUT THIS APP (Sendev: AI WhatsApp COD Alerts, a Shopify app)
+const APP_GUIDE = `ABOUT THIS APP (Sendev: Smart WA Automation, a Shopify app)
 It confirms orders on WhatsApp through Meta's official Cloud API, verifies cash-on-delivery (COD) orders with buttons, sends shipping updates, recovers abandoned carts, runs broadcast campaigns, and gives the team a shared inbox. Customers install nothing; everything arrives in their normal WhatsApp.
 
 PAGES (left menu inside Shopify admin):

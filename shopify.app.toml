@@ -3,7 +3,7 @@
 client_id = "9aae3ff22be0f42b2b42eb2dcd19ecb8"
 application_url = "https://example.com"
 embedded = true
-name = "Sendev: AI WhatsApp COD Alerts"
+name = "Sendev: Smart WA Automation"
 
 [access_scopes]
 # read_orders: confirmations; write_orders: tag orders after a WhatsApp reply;
@@ -50,5 +50,4 @@ api_version = "2027-01"
 redirect_urls = [ "https://example.com/api/auth" ]
 
 [build]
-include_config_on_deploy = true
 automatically_update_urls_on_dev = true

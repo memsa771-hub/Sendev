@@ -30,7 +30,7 @@ export default function App() {
   return (
     <div className={styles.index}>
       <div className={styles.content}>
-        <h1 className={styles.heading}>Sendev: AI WhatsApp COD Alerts</h1>
+        <h1 className={styles.heading}>Sendev: Smart WA Automation</h1>
         <p className={styles.text}>
           Confirm orders, verify cash on delivery and recover carts on WhatsApp.
         </p>
