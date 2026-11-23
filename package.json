@@ -4,7 +4,7 @@
   "scripts": {
     "build": "react-router build",
     "dev": "shopify app dev",
-    "dev:tunnel": "node scripts/dev-tunnel.mjs",
+    "dev:local": "shopify app dev --use-localhost",
     "config:link": "shopify app config link",
     "generate": "shopify app generate",
     "deploy": "shopify app deploy",
