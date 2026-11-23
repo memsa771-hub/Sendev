@@ -106,9 +106,9 @@ export default function Automations() {
             [
               ["confirmEnabled", "Order placed → send confirmation", "Every new order gets a WhatsApp confirmation. Off means no order messages at all.", "/app/cod"],
               ["codReminders", "COD with no reply → send a reminder", `${Math.max(built.retries, 1)} reminder(s), every ${built.wait} hours`, "/app/settings/reminders"],
-              ["cartStep1", "Cart abandoned 1 hour → reminder", "A plain nudge, no discount.", "/app/cart"],
-              ["cartStep2", "Cart abandoned 24 hours → reminder with discount", "Single-use discount code for this customer.", "/app/cart"],
-              ["cartStep3", `Cart abandoned ${built.cart3Hours} hours → final reminder`, "Last reminder with a bigger discount.", "/app/cart"],
+              ["cartStep1", "Cart abandoned 1 hour → reminder", "A plain nudge, no discount.", "/app/cod/cart"],
+              ["cartStep2", "Cart abandoned 24 hours → reminder with discount", "Single-use discount code for this customer.", "/app/cod/cart"],
+              ["cartStep3", `Cart abandoned ${built.cart3Hours} hours → final reminder`, "Last reminder with a bigger discount.", "/app/cod/cart"],
               ["reviewEnabled", "Order shipped → ask for a review", `${built.reviewDays} days after shipping.`, "/app/settings/reviews"],
             ] as const
           ).map(([key, title, detail, href], i) => (

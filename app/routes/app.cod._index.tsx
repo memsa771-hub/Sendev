@@ -7,6 +7,7 @@ import { getSettings, updateSettings } from "../whatsapp/settings.server";
 import { TEMPLATES } from "../whatsapp/templates";
 import { getShopName } from "../whatsapp/shop.server";
 import { Bubble, FormSaveBar, Phone, PhoneNote, checked, fill, useDraft, useToast, val, useT } from "../components/admin";
+import { OrderTabs } from "../components/mfs";
 
 const STEP_COD = 2;
 
@@ -70,6 +71,7 @@ export default function Cod() {
 
   return (
     <s-page heading={tr("Orders & COD")}>
+      <OrderTabs />
       <s-paragraph color="subdued">{"Confirm every order on WhatsApp. COD customers confirm, cancel or change with one tap."}</s-paragraph>
       <FormSaveBar id="cod-save" open={dirty} saving={saving} onDiscard={discard}
         onSave={() => fetcher.submit(s, { method: "post", encType: "application/json" })} />

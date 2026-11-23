@@ -45,7 +45,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   const done = new Set(JSON.parse(settings.setupDone) as number[]);
   const steps = [
-    { key: "templates", title: "Get your message templates approved", desc: "Meta reviews every template before it can be sent. This usually takes a few minutes.", done: approved, href: "/app/templates", cta: "Review templates" },
+    { key: "templates", title: "Get your message templates approved", desc: "Meta reviews every template before it can be sent. This usually takes a few minutes.", done: approved, href: "/app/settings/templates", cta: "Review templates" },
     { key: "cod", title: "Choose how orders are confirmed", desc: "Turn on confirmations and pick what happens when a COD customer says no.", done: done.has(STEP_COD) || recent.length > 0, href: "/app/cod", cta: "Set up" },
     { key: "test", title: "Send yourself a test message", desc: "Check that messages arrive on your phone.", done: done.has(STEP_TEST), href: "#test", cta: "Send test" },
     ...(plan.plus || plan.dev
@@ -158,7 +158,7 @@ const CONNECT_STEPS: [string, string][] = [
   ["A phone number for WhatsApp", "It must not be active on the WhatsApp or WhatsApp Business phone app; remove it there first. Meta sends a code to it by SMS or call."],
   ["Your store's display name", "The name customers see on your messages. Meta reviews it, usually within a day."],
   ["A payment method in Meta", "Meta bills WhatsApp conversation fees to you directly, separately from this app's plan."],
-  ["Connect, then approve your messages", "Press Connect with Meta, then submit the message templates on the Templates page. Messages go out once Meta approves them."],
+  ["Connect, then approve your messages", "Press Connect with Meta, then submit the message templates in Settings → Templates. Messages go out once Meta approves them."],
 ];
 
 /** WhatsApp connection on the Dashboard: the number's details, or how to connect one. */

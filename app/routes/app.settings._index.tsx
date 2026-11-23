@@ -13,6 +13,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     support: process.env.SUPPORT_EMAIL || null, // set SUPPORT_EMAIL in .env to show the Help section
     items: [
       { href: "/app/settings/whatsapp", icon: "chat", title: "WhatsApp", desc: `${conn ? "Connected" : "Not connected yet"} · ${s.retries ? `${s.retries} reminder${s.retries > 1 ? "s" : ""} every ${s.retryWaitHours}h` : "no reminders"} · logs`, tone: conn ? "success" : "warning" },
+      { href: "/app/settings/templates", icon: "email", title: "Templates", desc: "Message wording, languages and Meta approval" },
       { href: "/app/settings/self-service", icon: "person", title: "Customer self-service", desc: ss.length ? `On: ${ss.join(", ")}` : "Off" },
       { href: "/app/settings/reviews", icon: "star", title: "Reviews & cross-sell", desc: s.reviewEnabled ? `On, ${s.reviewDelayDays} days after shipping` : "Off" },
       { href: "/app/settings/data", icon: "filter", title: "Analytics data", desc: `${s.excludeTestOrders ? "Test orders left out" : "Test orders included"} · ${s.salesMeasure === "net" ? "net sales" : "total sales"}` },

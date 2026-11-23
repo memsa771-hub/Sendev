@@ -88,10 +88,8 @@ export default function App() {
         <s-link href="/app/ai">{t("AI Command")}</s-link>
         <s-link href="/app/analytics">{t("Analytics")}</s-link>
         <s-link href="/app/settings">{t("Settings")}</s-link>
-        {/* Still listed until the client decides on them. */}
-        <s-link href="/app/cart">{t("Cart recovery")}</s-link>
+        {/* Still listed until the client decides on it. Cart recovery is a tab in Orders & COD, Templates is in Settings. */}
         <s-link href="/app/inbox">{t("Inbox")}</s-link>
-        <s-link href="/app/templates">{t("Templates")}</s-link>
       </s-app-nav>
       {suspended ? (
         <s-page heading="Account paused">

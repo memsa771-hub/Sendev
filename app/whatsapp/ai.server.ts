@@ -29,14 +29,14 @@ const planLines = PLANS.map((p) => {
 const APP_GUIDE = `ABOUT THIS APP (Sendev: Smart WA Automation, a Shopify app)
 It confirms orders on WhatsApp through Meta's official Cloud API, verifies cash-on-delivery (COD) orders with buttons, sends shipping updates, recovers abandoned carts, runs broadcast campaigns, and gives the team a shared inbox. Customers install nothing; everything arrives in their normal WhatsApp.
 
-PAGES (left menu inside Shopify admin):
+PAGES (left menu inside Shopify admin: Dashboard, Orders & COD with a Cart recovery tab, Campaigns, Automations, AI Command, Analytics, Settings, Inbox):
 - Home: setup checklist, 30-day numbers, recent orders with progress dashes (sent, delivered, read, replied), plan usage, send a test message.
 - Orders & COD: turn confirmations on or off; COD mode (Yes / No / Change buttons, or confirmation only); cancel the Shopify order when the customer taps No; auto-cancel after no reply (hours); verification code for high-risk COD orders; pay-now link; order tags; live phone preview.
-- Cart recovery: three reminders (1 hour, 24 hours with a discount, 48 hours final with a bigger discount); single-use discount code per customer; only to customers who opted in at checkout; stops when they buy or reply STOP.
+- Orders & COD → Cart recovery tab: three reminders (1 hour, 24 hours with a discount, 48 hours final with a bigger discount); single-use discount code per customer; only to customers who opted in at checkout; stops when they buy or reply STOP.
 - Campaigns: send an approved Marketing template to a Shopify customer segment, now or later (date picker, 12-hour time, store time zone). Only customers whose WhatsApp marketing consent is Subscribed receive it.
 - Inbox: conversations that need a person (Change requests, unhappy reviews, questions). Assign to me, reply inside WhatsApp's 24-hour window, or reopen with a follow-up template.
 - Automations: one switch per message rule (order confirmation, COD reminder, the three cart reminders, review request some days after shipping), plus the VIP tag rule and custom rules (when an order is placed or tagged, if a condition is met, send a template or add a tag).
-- Templates: WhatsApp message templates, their Meta approval status, edit wording with a live preview (an edit becomes a new version for Meta to review), preview every message.
+- Settings → Templates: WhatsApp message templates, their Meta approval status, edit wording with a live preview (an edit becomes a new version for Meta to review), preview every message.
 - Analytics (Business plan): WhatsApp & COD tab (delivery, read, failed, by message type, COD results, cart recovery, opt-ins, campaigns, top cities) and Sales, Customers and Products tabs from Shopify; 7, 30 or 60 days.
 - AI Command: this assistant.
 

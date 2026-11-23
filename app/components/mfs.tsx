@@ -89,25 +89,34 @@ export function StatList({ rows }: { rows: [ReactNode, ReactNode][] }) {
   return <div className="stat-list">{rows.map(([k, v], i) => <div key={i}><span className="muted">{k}</span><b>{v}</b></div>)}</div>;
 }
 
-/** The WhatsApp settings tabs: connection, reminders & delivery, and logs, as one place. */
-export const WHATSAPP_TABS: [string, string][] = [
-  ["/app/settings/whatsapp", "Connection"],
-  ["/app/settings/reminders", "Reminders & delivery"],
-  ["/app/settings/logs", "Logs"],
-];
-
-export function WhatsAppTabs() {
+/** Tabs that switch between sibling pages (each tab is its own address). */
+export function PageTabs({ tabs, label }: { tabs: [string, string][]; label: string }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   return (
     <Mfs>
-      <div className="seg" role="tablist" aria-label="WhatsApp settings">
-        {WHATSAPP_TABS.map(([href, label]) => (
+      <div className="seg" role="tablist" aria-label={label}>
+        {tabs.map(([href, text]) => (
           <button key={href} type="button" role="tab" aria-selected={pathname === href} className={pathname === href ? "on" : ""} onClick={() => navigate(href)}>
-            {label}
+            {text}
           </button>
         ))}
       </div>
     </Mfs>
   );
 }
+
+/** The WhatsApp settings tabs: connection, reminders & delivery, and logs, as one place. */
+export const WHATSAPP_TABS: [string, string][] = [
+  ["/app/settings/whatsapp", "Connection"],
+  ["/app/settings/reminders", "Reminders & delivery"],
+  ["/app/settings/logs", "Logs"],
+];
+export const WhatsAppTabs = () => <PageTabs tabs={WHATSAPP_TABS} label="WhatsApp settings" />;
+
+/** Orders & COD tabs: order confirmation settings and cart recovery. */
+export const ORDER_TABS: [string, string][] = [
+  ["/app/cod", "Orders & COD"],
+  ["/app/cod/cart", "Cart recovery"],
+];
+export const OrderTabs = () => <PageTabs tabs={ORDER_TABS} label="Orders & COD" />;
