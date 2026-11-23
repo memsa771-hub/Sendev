@@ -5,7 +5,9 @@ import { audit, requireOps } from "../ops.server";
 import { flushQueue } from "../whatsapp/queue.server";
 import { redactShop } from "../whatsapp/redact.server";
 import { Badge, PageHead, Switch } from "../components/ui";
-import { planOf } from "../whatsapp/plans.server";
+import { extendPlan, planStatus } from "../whatsapp/plans.server";
+import { cartHours } from "../whatsapp/logic";
+import { getCatalog } from "../whatsapp/platform.server";
 import { FREE_QUESTIONS } from "../whatsapp/ai.server";
 import { revokeKey, rotateKey } from "../whatsapp/apikeys.server";
 import { getSettings, updateSettings } from "../whatsapp/settings.server";
@@ -15,18 +17,20 @@ const KILLS = [
   ["killCart", "Abandoned cart recovery", ""],
   ["killCampaigns", "Broadcast campaigns", "Scheduled campaigns wait until this is back on"],
   ["killAi", "AI Command", "Also stops the weekly digest"],
+  ["killSelfService", "Self-service in WhatsApp", "Address change, returns and reorder replies"],
 ] as const;
 type Kill = (typeof KILLS)[number][0];
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const { role } = await requireOps(request);
   const shop = params.shop!;
-  const [plan, changes, exports, ai, apiKey] = await Promise.all([
-    planOf(shop),
+  const [plan, changes, exports, ai, apiKey, cartDefaults] = await Promise.all([
+    planStatus(shop),
     db.settingsAudit.findMany({ where: { shop }, orderBy: { createdAt: "desc" }, take: 30 }),
     db.dataExport.findMany({ where: { shop }, orderBy: { createdAt: "desc" }, take: 10, select: { id: true, kind: true, createdAt: true } }),
     db.aiWallet.findUnique({ where: { shop } }),
     db.shopApiKey.findUnique({ where: { shop } }),
+    getCatalog("catalog_cart_hours"),
   ]);
   const [s, installed, recent, failed, auditRows, conn, consent] = await Promise.all([
     db.shopSettings.findUnique({ where: { shop } }),
@@ -41,8 +45,11 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   return {
     role,
     shop,
-    plan,
+    plan: plan.plan,
+    planEnds: plan.endsAt?.toISOString() ?? null,
     planOverride: s?.planOverride ?? "",
+    cartHours: s ? cartHours(s, cartDefaults) : cartDefaults,
+    cartDefaults,
     tags: (JSON.parse(s?.opsTags ?? "[]") as string[]).join(", "),
     notes: s?.opsNotes ?? "",
     aiUsed: ai?.used ?? 0,
@@ -53,7 +60,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     exports: exports.map((x) => ({ id: x.id, kind: x.kind, at: x.createdAt.toISOString() })),
     hasOwnConnection: !!conn,
     installed: installed > 0,
-    s: s && { suspended: s.suspended, killConfirm: s.killConfirm, killCart: s.killCart, killCampaigns: s.killCampaigns, killAi: s.killAi, cartStep3Hours: s.cartStep3Hours, retries: s.retries, retryWaitHours: s.retryWaitHours, cancelAfterHours: s.cancelAfterHours, language: s.language, updatedAt: s.updatedAt.toISOString() },
+    s: s && { suspended: s.suspended, killConfirm: s.killConfirm, killCart: s.killCart, killCampaigns: s.killCampaigns, killAi: s.killAi, killSelfService: s.killSelfService, customCart: s.cartStep1Hours !== null || s.cartStep2Hours !== null || s.cartStep3Hours !== 48, retries: s.retries, retryWaitHours: s.retryWaitHours, cancelAfterHours: s.cancelAfterHours, language: s.language, updatedAt: s.updatedAt.toISOString() },
     connection: conn ? `Own number ${conn.displayName ?? conn.phoneNumberId}` : "Shared test number from .env",
     recent: recent.map((m) => ({ id: m.id, at: m.createdAt.toISOString(), order: m.orderName, template: m.templateName, status: m.status, error: m.lastError })),
     failed: failed.map((f) => ({ reason: f.lastError ?? "Unknown", count: f._count })),
@@ -128,12 +135,31 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     await audit(actor, "timing_override", shop, `${retries} reminders every ${wait}h`);
     return { message: "Timing saved for this shop." };
   }
-  if (intent === "step3") {
-    const h = Number(form.get("hours"));
-    if (!Number.isInteger(h) || h < 25 || h > 168) return { message: "Step 3 must be between 25 and 168 hours." };
-    await db.shopSettings.update({ where: { shop }, data: { cartStep3Hours: h } });
-    await audit(actor, "cart_step3_hours", shop, `${h}h`);
-    return { message: `Cart step 3 now sends ${h} hours after abandonment for this shop.` };
+  if (intent === "cart_hours") {
+    // Values outside the platform options are allowed here: this is a per-shop override.
+    const h = [1, 2, 3].map((i) => Number(form.get(`h${i}`)));
+    if (h.some((x) => !Number.isInteger(x) || x < 1 || x > 720) || !(h[0] < h[1] && h[1] < h[2])) return { message: "Cart delays must be 1 to 720 hours, each later than the one before." };
+    // Note: 48 on step 3 is stored as "platform default" (48 unless changed in Configuration).
+    await updateSettings(shop, { cartStep1Hours: h[0], cartStep2Hours: h[1], cartStep3Hours: h[2] }, { type: "admin", id: actor });
+    await audit(actor, "cart_hours_override", shop, `${h.join(" / ")} hours`);
+    return { message: `Cart reminders for this shop: ${h.join(", ")} hours after abandonment.` };
+  }
+  if (intent === "cart_hours_reset") {
+    await updateSettings(shop, { cartStep1Hours: null, cartStep2Hours: null, cartStep3Hours: 48 }, { type: "admin", id: actor });
+    await audit(actor, "cart_hours_override", shop, "back to platform defaults");
+    return { message: "Cart reminders follow the platform defaults again." };
+  }
+  if (intent === "extend") {
+    const days = Number(form.get("days"));
+    if (!Number.isInteger(days) || days < 1 || days > 365) return { message: "Extend by 1 to 365 days." };
+    const r = await extendPlan(shop, days);
+    if (r.ok) await audit(actor, "plan_extend", shop, `+${days} days: ${r.from.toISOString().slice(0, 10)} → ${r.to.toISOString().slice(0, 10)}`);
+    return { message: r.message };
+  }
+  if (intent === "export_delete") {
+    const { count } = await db.dataExport.deleteMany({ where: { id: String(form.get("id")), shop } });
+    if (count) await audit(actor, "export_delete", shop, String(form.get("id")));
+    return { message: count ? "Export deleted." : "That export was already gone." };
   }
   if (intent === "flush") {
     const r = await flushQueue(shop);
@@ -177,13 +203,30 @@ export default function OpsShop() {
           </div>
           <div className="stack">
             <div className="card pad stack" style={{ gap: 10 }}>
-              <div className="t">Cart recovery step 3 timing</div>
+              <div className="t">Timing · this shop only</div>
+              <div className="small faint">Overrides the merchant&apos;s choice for this shop. Values outside the platform options are allowed.</div>
               <f.Form method="post" className="row">
-                <input type="hidden" name="intent" value="step3" />
-                <input className="input num" name="hours" type="number" min={25} max={168} defaultValue={d.s.cartStep3Hours} style={{ width: 110 }} disabled={ro} aria-label="Hours" />
-                <span className="small faint">hours after abandonment (default 48)</span>
-                <button className="btn" disabled={ro}>Save</button>
+                <input type="hidden" name="intent" value="timing" />
+                <span className="small" style={{ width: 120 }}>COD reminders</span>
+                <input className="input num" name="retries" type="number" min={0} max={10} defaultValue={d.s.retries} style={{ width: 70 }} disabled={ro} aria-label="Reminders" />
+                <span className="small faint">every</span>
+                <input className="input num" name="wait" type="number" min={1} max={168} defaultValue={d.s.retryWaitHours} style={{ width: 70 }} disabled={ro} aria-label="Hours between reminders" />
+                <span className="small faint">hours</span>
+                <button className="btn sm" disabled={ro}>Save</button>
               </f.Form>
+              <f.Form method="post" className="row">
+                <input type="hidden" name="intent" value="cart_hours" />
+                <span className="small" style={{ width: 120 }}>Cart reminders</span>
+                {d.cartHours.map((h, i) => (
+                  <input key={i} className="input num" name={`h${i + 1}`} type="number" min={1} max={720} defaultValue={h} style={{ width: 70 }} disabled={ro} aria-label={`Reminder ${i + 1} hours`} />
+                ))}
+                <span className="small faint">hours</span>
+                <button className="btn sm" disabled={ro}>Save</button>
+              </f.Form>
+              <div className="between small faint">
+                <span>{d.s.customCart ? "Cart delays: set for this shop." : `Cart delays: platform defaults (${d.cartDefaults.join(", ")} hours).`}</span>
+                {d.s.customCart && <button className="btn sm ghost" disabled={ro} onClick={() => post({ intent: "cart_hours_reset" })}>Use platform defaults</button>}
+              </div>
             </div>
             <div className="card pad stack" style={{ gap: 10 }}>
               <div className="t">Queue</div>
@@ -209,15 +252,18 @@ export default function OpsShop() {
             <button className="btn" disabled={ro} onClick={() => post({ intent: "credits" })}>Reset AI credits</button>
             <button className="btn" disabled={ro || !d.hasOwnConnection} onClick={() => confirm("Remove this shop's WhatsApp connection?") && post({ intent: "disconnect" })}>Disconnect WhatsApp</button>
             <a className="btn" href={`/ops/shops/${encodeURIComponent(d.shop)}/export`}>Export shop data</a>
+            <a className="btn" href={`/ops/shops/${encodeURIComponent(d.shop)}/export?format=consent`}>Opt-in records (CSV)</a>
+            <a className="btn" href={`/ops/shops/${encodeURIComponent(d.shop)}/export?format=audit`}>Audit trail (CSV)</a>
             <a className="btn" href={`/ops/shops/${encodeURIComponent(d.shop)}/view`} style={{ color: "var(--no)" }}>View as this shop</a>
           </div>
           <f.Form method="post" className="row">
-            <input type="hidden" name="intent" value="timing" />
-            <input className="input num" name="retries" type="number" min={0} max={10} defaultValue={d.s?.retries} style={{ width: 90 }} disabled={ro} aria-label="Reminders" />
-            <span className="small faint">reminders, every</span>
-            <input className="input num" name="wait" type="number" min={1} max={168} defaultValue={d.s?.retryWaitHours} style={{ width: 90 }} disabled={ro} aria-label="Hours" />
-            <span className="small faint">hours</span>
-            <button className="btn" disabled={ro}>Save</button>
+            <input type="hidden" name="intent" value="extend" />
+            <span className="small faint">{d.planEnds ? `Ends ${new Date(d.planEnds).toLocaleDateString()}. Extend by` : "No end date (override or development store)."}</span>
+            {d.planEnds && <>
+              <input className="input num" name="days" type="number" min={1} max={365} defaultValue={7} style={{ width: 80 }} disabled={ro} aria-label="Days" />
+              <span className="small faint">days</span>
+              <button className="btn" disabled={ro}>Extend</button>
+            </>}
           </f.Form>
         </div>
         <div className="stack">
@@ -259,7 +305,12 @@ export default function OpsShop() {
         <div className="card">
           <div className="card-h" style={{ paddingBottom: 6 }}><div className="t">Customer data requests</div></div>
           <table className="tbl">
-            <tbody>{d.exports.map((x) => <tr key={x.id}><td className="small faint">{new Date(x.at).toLocaleString()}</td><td className="mono small">{x.kind}</td><td className="r"><a className="link" href={`/ops/shops/${encodeURIComponent(d.shop)}/export?id=${x.id}`}>Download</a></td></tr>)}</tbody>
+            <tbody>{d.exports.map((x) => (
+              <tr key={x.id}><td className="small faint">{new Date(x.at).toLocaleString()}</td><td className="mono small">{x.kind}</td>
+                <td className="r"><a className="link" href={`/ops/shops/${encodeURIComponent(d.shop)}/export?id=${x.id}`}>Download</a>{" · "}
+                  <button className="link" style={{ color: "var(--no)", background: "none", border: 0, padding: 0, cursor: "pointer" }} disabled={ro}
+                    onClick={() => confirm("Delete this stored request?") && post({ intent: "export_delete", id: x.id })}>Delete</button></td></tr>
+            ))}</tbody>
           </table>
           {!d.exports.length && <div className="empty">No requests yet.</div>}
         </div>

@@ -99,3 +99,21 @@ export async function claimSeat(shop: string, staff: string): Promise<string | n
   await db.inboxSeat.create({ data: { shop, staff } });
   return null;
 }
+
+/**
+ * Ops: give a shop more time on its current plan (or free trial). The new end is counted from today,
+ * or from the current end if that is still ahead. An override plan has no end, so there is nothing to extend.
+ */
+export async function extendPlan(shop: string, days: number) {
+  const p = await planStatus(shop);
+  if (p.override) return { ok: false as const, message: "This shop is on an Ops plan override, which never ends. Remove the override first." };
+  if (!p.endsAt) return { ok: false as const, message: "This plan has no end date." };
+  const base = Math.max(Date.now(), p.endsAt.getTime());
+  const periodEnds = new Date(base + days * DAY);
+  await db.billingPlan.upsert({
+    where: { shop },
+    create: { shop, planName: p.plan, purchasedAt: p.periodStart, periodEnds, status: "ACTIVE" },
+    update: { planName: p.plan, purchasedAt: p.periodStart, periodEnds },
+  });
+  return { ok: true as const, message: `${p.plan} plan now ends ${periodEnds.toDateString()}.`, from: p.endsAt, to: periodEnds };
+}

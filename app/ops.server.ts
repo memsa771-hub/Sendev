@@ -30,9 +30,16 @@ export function clientIp(request: Request) {
   return (request.headers.get("x-forwarded-for")?.split(",")[0] ?? request.headers.get("x-real-ip") ?? "").trim();
 }
 
-/** OPS_IP_ALLOWLIST="1.2.3.4,5.6.7.8" (empty = allow all). */
-export function ipAllowed(request: Request) {
-  const list = (process.env.OPS_IP_ALLOWLIST ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+const splitList = (v: string | null | undefined) => (v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+
+/** Addresses allowed to use the console: OPS_IP_ALLOWLIST in .env plus the list saved on the Admins page. Empty = allow all. */
+export async function ipAllowlist() {
+  const saved = (await db.platformConfig.findUnique({ where: { key: "ops_ip_allowlist" } }))?.value;
+  return [...new Set([...splitList(process.env.OPS_IP_ALLOWLIST), ...splitList(saved)])];
+}
+
+export async function ipAllowed(request: Request) {
+  const list = await ipAllowlist();
   return !list.length || list.includes(clientIp(request));
 }
 
@@ -47,13 +54,13 @@ export function hashPassword(password: string) {
   return `${salt}:${scryptSync(password, salt, 64).toString("hex")}`;
 }
 
-function checkPassword(password: string, stored: string) {
+export function checkPassword(password: string, stored: string) {
   const [salt, hash] = stored.split(":");
   return same(scryptSync(password, salt, 64).toString("hex"), hash);
 }
 
 export async function login(request: Request, name: string, password: string, code = "") {
-  if (!ipAllowed(request)) return { error: "Sign-in is not allowed from this network." };
+  if (!(await ipAllowed(request))) return { error: "Sign-in is not allowed from this network." };
   // 10 failed attempts from one network in 15 minutes locks sign-in there for a while.
   const ip = clientIp(request) || "unknown";
   const recentFails = await db.auditLog.count({ where: { action: "login_failed", detail: ip, createdAt: { gte: new Date(Date.now() - 15 * 60_000) } } });
@@ -90,9 +97,12 @@ export async function logout(request: Request) {
   return redirect("/ops/login", { headers: { "Set-Cookie": await storage.destroySession(session) } });
 }
 
-/** Use in every ops loader/action. `write` = the action changes something (blocked for read-only). */
+/**
+ * Use in every ops loader/action. `write` = the action changes something (blocked for read-only).
+ * `billingPage` = the Billing board, the only page billing-only staff can open (and change).
+ */
 export async function requireOps(request: Request, write = false, billingPage = false) {
-  if (!ipAllowed(request)) throw new Response("Forbidden", { status: 403 });
+  if (!(await ipAllowed(request))) throw new Response("Forbidden", { status: 403 });
   const session = await storage.getSession(request.headers.get("Cookie"));
   const actor = session.get("actor") as string | undefined;
   const role = session.get("role") as OpsRole | undefined;
@@ -101,10 +111,25 @@ export async function requireOps(request: Request, write = false, billingPage = 
   const adminId = session.get("adminId") as string | undefined;
   if (adminId && (await db.adminUser.findUnique({ where: { id: adminId } }))?.status !== "active") throw redirect("/ops/login");
   if (role === "billing" && !billingPage) throw new Response("Billing access only", { status: 403 });
-  if (write && role !== "full") throw new Response("Read-only access", { status: 403 });
-  return { actor, role };
+  if (write && role !== "full" && !(billingPage && role === "billing")) throw new Response("Read-only access", { status: 403 });
+  return { actor, role, adminId: adminId ?? null };
 }
 
 export function audit(actor: string, action: string, shop: string | null, detail?: string | null) {
   return db.auditLog.create({ data: { actor, action, shop, detail: detail ?? null } });
+}
+
+/** Audit log filters from the URL (?who, ?action, ?shop, ?from, ?to), shared by the page and its CSV download. */
+export function auditWhere(p: URLSearchParams) {
+  const who = (p.get("who") ?? "").trim();
+  const action = p.get("action") ?? "";
+  const shop = (p.get("shop") ?? "").trim();
+  const from = p.get("from") ?? "";
+  const to = p.get("to") ?? "";
+  return {
+    ...(who ? { actor: { contains: who } } : {}),
+    ...(action ? { action } : {}),
+    ...(shop ? { shop: { contains: shop } } : {}),
+    ...(from || to ? { createdAt: { ...(from ? { gte: new Date(`${from}T00:00:00`) } : {}), ...(to ? { lte: new Date(`${to}T23:59:59.999`) } : {}) } } : {}),
+  };
 }

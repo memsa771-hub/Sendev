@@ -46,7 +46,7 @@ export default function Ops() {
   return (
     <div className="scheme-teal" style={{ background: "var(--paper)" }}>
       <div className="admin-bar">
-        <span className="store">MFS Ops</span><span className="sep">/</span><span>Internal console</span>
+        <span className="store">Sendev Ops</span><span className="sep">/</span><span>Internal console</span>
         <span style={{ marginInlineStart: "auto" }} className="small">{actor} · {ROLE_LABEL[role ?? ""] ?? role}</span>
       </div>
       <div className="shell">

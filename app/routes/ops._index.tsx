@@ -7,13 +7,29 @@ import { Badge, PageHead, type Tone } from "../components/ui";
 import { GRAPH_VERSION } from "../whatsapp/config.server";
 import { apiVersion } from "../shopify.server";
 import { planOf } from "../whatsapp/plans.server";
+import { PLANS } from "../whatsapp/plans";
 
 const DAY = 86_400_000;
+const EXPORT_DAYS = 7;
+
+/**
+ * Stable / Review recommended for a pinned API version. Shopify supports each quarterly version for 12 months;
+ * Meta supports each Graph API version for at least 2 years. Review when the end is close.
+ */
+const META_RELEASED: Record<string, string> = { "v23.0": "2025-05-29" };
+function versionHealth(released: Date | null, supportMonths: number, reviewMonths: number) {
+  if (!released) return { badge: "Check changelog", ends: null as string | null, ok: false };
+  const ends = new Date(released);
+  ends.setMonth(ends.getMonth() + supportMonths);
+  const left = (ends.getTime() - Date.now()) / (30 * DAY);
+  return { badge: left > reviewMonths ? "Stable" : "Review recommended", ends: ends.toISOString(), ok: left > reviewMonths };
+}
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { role } = await requireOps(request);
   const q = (new URL(request.url).searchParams.get("q") ?? "").trim().toLowerCase();
   const status = new URL(request.url).searchParams.get("status") ?? "";
+  const planFilter = new URL(request.url).searchParams.get("plan") ?? "";
   const since = new Date(Date.now() - 7 * DAY);
 
   const [installed, settings, byShop, queued, oldest, sent7, failed24, banner] = await Promise.all([
@@ -28,11 +44,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   ]);
 
   const live = new Set(installed.map((i) => i.shop));
-  const [profiles, jobs, tiers, exportsList] = await Promise.all([
+  const [profiles, jobs, tiers, exportsList, lastMsg] = await Promise.all([
     db.billingPlan.findMany(),
     db.jobLog.groupBy({ by: ["job", "ok"], where: { createdAt: { gte: new Date(Date.now() - DAY) } }, _count: true }),
     db.message.groupBy({ by: ["priority", "status"], where: { createdAt: { gte: since } }, _count: true }),
     db.dataExport.findMany({ where: { kind: "bulk_tenants" }, orderBy: { createdAt: "desc" }, take: 5, select: { id: true, createdAt: true } }),
+    db.message.groupBy({ by: ["shop"], _max: { createdAt: true } }),
   ]);
   const places = (key: "country" | "city") => {
     const m = new Map<string, number>();
@@ -60,7 +77,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       installed: profiles.find((p) => p.shop === shop)?.installedAt.toISOString() ?? null,
       quality: profiles.find((p) => p.shop === shop)?.quality ?? null,
       tags: JSON.parse(s?.opsTags ?? "[]") as string[],
-      kills: [s?.killConfirm && "confirm", s?.killCart && "cart", s?.killCampaigns && "campaigns", s?.killSelfService && "self-service"].filter(Boolean) as string[],
+      lastActive: Math.max(lastMsg.find((m) => m.shop === shop)?._max.createdAt?.getTime() ?? 0, s?.updatedAt.getTime() ?? 0) || null,
+      kills: [s?.killConfirm && "confirm", s?.killCart && "cart", s?.killCampaigns && "campaigns", s?.killAi && "AI", s?.killSelfService && "self-service"].filter(Boolean) as string[],
       messages7d: n(["sent", "delivered", "read", "failed"]),
       deliveryRate: reached ? Math.round((n(["delivered", "read"]) / reached) * 1000) / 10 : null,
       failed7d: n(["failed"]),
@@ -73,12 +91,16 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   return {
     role,
     banner: banner?.value ?? "",
-    versions: { shopify: String(apiVersion), meta: GRAPH_VERSION },
+    versions: {
+      shopify: { v: String(apiVersion), ...versionHealth(/^\d{4}-\d{2}$/.test(String(apiVersion)) ? new Date(`${apiVersion}-01T00:00:00Z`) : null, 12, 4) },
+      meta: { v: GRAPH_VERSION, ...versionHealth(META_RELEASED[GRAPH_VERSION] ? new Date(META_RELEASED[GRAPH_VERSION]) : null, 24, 6) },
+    },
+    qualityWatch: shops.filter((x) => x.status === "active" && (x.quality === "RED" || x.quality === "YELLOW")).map((x) => ({ shop: x.shop, quality: x.quality! })),
     countries: places("country"),
     cities: places("city"),
     jobs: jobNames.map((j) => ({ job: j, ok: jobCount(j, true), failed: jobCount(j, false) })),
     tierRate,
-    exportsList: exportsList.map((x) => ({ id: x.id, at: x.createdAt.toISOString() })),
+    exportsList: exportsList.map((x) => ({ id: x.id, at: x.createdAt.toISOString(), expired: Date.now() - x.createdAt.getTime() > EXPORT_DAYS * DAY })),
     health: {
       deliveryRate: reached ? Math.round((count(["delivered", "read"]) / reached) * 1000) / 10 : null,
       sent7d: reached + count(["failed"]),
@@ -87,7 +109,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       byTier: Object.fromEntries(queued.map((r) => [r.priority, r._count])) as Record<number, number>,
       oldestMinutes: oldest ? Math.max(0, Math.round((Date.now() - oldest.availableAt.getTime()) / 60_000)) : 0,
     },
-    shops: shops.filter((s) => (!q || s.shop.includes(q) || s.tags.some((t) => t.toLowerCase().includes(q)) || s.plan.toLowerCase() === q) && (!status || s.status === status)).sort((a, b) => b.messages7d - a.messages7d),
+    shops: shops.filter((s) => (!q || s.shop.includes(q) || s.tags.some((t) => t.toLowerCase().includes(q)) || s.plan.toLowerCase() === q) && (!status || s.status === status) && (!planFilter || s.plan === planFilter)).sort((a, b) => b.messages7d - a.messages7d),
   };
 };
 
@@ -111,6 +133,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     await audit(actor, "bulk_export", null, `${payload.length} shops`);
     return { message: "Export ready. Download it from Recent exports." };
   }
+  if (intent === "export_delete") {
+    const { count } = await db.dataExport.deleteMany({ where: { id: String(form.get("id")), kind: "bulk_tenants" } });
+    if (count) await audit(actor, "export_delete", null, "bulk tenant export");
+    return { message: count ? "Export deleted." : "That export was already gone." };
+  }
   if (intent === "banner") {
     const value = String(form.get("banner") ?? "").trim().slice(0, 300);
     await db.platformConfig.upsert({ where: { key: "banner" }, create: { key: "banner", value }, update: { value } });
@@ -123,7 +150,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 const TONE: Record<string, Tone> = { active: "yes", suspended: "no", uninstalled: "" };
 
 export default function OpsHome() {
-  const { role, banner, health, shops, versions, countries, cities, jobs, tierRate, exportsList } = useLoaderData<typeof loader>();
+  const { role, banner, health, shops, versions, countries, cities, jobs, tierRate, exportsList, qualityWatch } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const [params] = useSearchParams();
   const ro = role !== "full";
@@ -145,10 +172,13 @@ export default function OpsHome() {
           <select className="select" name="status" defaultValue={params.get("status") ?? ""} style={{ width: 160 }} aria-label="Status">
             <option value="">Any status</option><option value="active">Active</option><option value="suspended">Suspended</option><option value="uninstalled">Uninstalled</option>
           </select>
+          <select className="select" name="plan" defaultValue={params.get("plan") ?? ""} style={{ width: 140 }} aria-label="Plan">
+            <option value="">Any plan</option>{PLANS.map((p) => <option key={p}>{p}</option>)}
+          </select>
           <button className="btn">Filter</button>
         </Form>
         <div style={{ overflowX: "auto" }}><table className="tbl hover">
-          <thead><tr><th>Shop</th><th>Status</th><th>Plan</th><th>Installed</th><th>Quality</th><th className="r">Messages · 7d</th><th className="r">Delivered</th><th className="r">Failed</th><th className="r">Queued</th></tr></thead>
+          <thead><tr><th>Shop</th><th>Status</th><th>Plan</th><th>Installed</th><th>Last active</th><th>Quality</th><th className="r">Messages · 7d</th><th className="r">Delivered</th><th className="r">Failed</th><th className="r">Queued</th></tr></thead>
           <tbody>
             {shops.map((s) => (
               <tr key={s.shop}>
@@ -156,6 +186,7 @@ export default function OpsHome() {
                 <td><Badge k={TONE[s.status]} dot>{s.status}</Badge></td>
                 <td>{s.plan}{s.tags.length > 0 && <div className="small faint">{s.tags.join(", ")}</div>}</td>
                 <td className="small faint">{s.installed ? new Date(s.installed).toLocaleDateString() : "—"}</td>
+                <td className="small faint">{s.lastActive ? new Date(s.lastActive).toLocaleDateString() : "—"}</td>
                 <td className="small">{s.quality ?? "—"}</td>
                 <td className="r num">{s.messages7d}</td>
                 <td className="r num">{s.deliveryRate ?? "—"}{s.deliveryRate !== null && "%"}</td>
@@ -212,13 +243,35 @@ export default function OpsHome() {
         <div className="card pad stack" style={{ gap: 10 }}>
           <div className="t">Bulk tenant export</div>
           <fetcher.Form method="post"><input type="hidden" name="intent" value="bulk_export" /><button className="btn" disabled={ro}>Export all shops</button></fetcher.Form>
-          <div className="stat-list">{exportsList.map((x) => <div key={x.id}><span className="muted">{new Date(x.at).toLocaleString()}</span><a className="link" href={`/ops/shops/_platform/export?id=${x.id}`}>Download</a></div>)}</div>
+          <div className="small faint">Downloads stay available for {EXPORT_DAYS} days.</div>
+          <div className="stat-list">{exportsList.map((x) => (
+            <div key={x.id}><span className="muted">{new Date(x.at).toLocaleString()}</span>
+              <span>{x.expired ? <span className="faint">Expired</span> : <a className="link" href={`/ops/shops/_platform/export?id=${x.id}`}>Download</a>}{" · "}
+                <button className="link" style={{ color: "var(--no)", background: "none", border: 0, padding: 0, cursor: "pointer" }} disabled={ro}
+                  onClick={() => fetcher.submit({ intent: "export_delete", id: x.id }, { method: "post" })}>Delete</button></span></div>
+          ))}</div>
         </div>
       </div>
 
-      <div className="card pad" style={{ marginBottom: 16 }}>
-        <div className="t" style={{ marginBottom: 4 }}>Platform API versions</div>
-        <div className="small faint">Shopify Admin API {versions.shopify} · Meta Graph API {versions.meta}. Review both every quarter against each platform&apos;s changelog.</div>
+      <div className="grid g2" style={{ marginBottom: 16 }}>
+        <div className="card">
+          <div className="card-h" style={{ paddingBottom: 6 }}><div><div className="t">Platform API versions</div><div className="st">Pinned in code. Review both every quarter against each platform&apos;s changelog.</div></div></div>
+          <table className="tbl"><tbody>
+            {([["Shopify Admin API", versions.shopify], ["Meta Graph API (WhatsApp)", versions.meta]] as const).map(([name, v]) => (
+              <tr key={name}><td>{name}</td><td className="mono">{v.v}</td>
+                <td className="small faint">{v.ends ? `supported to about ${new Date(v.ends).toLocaleDateString()}` : ""}</td>
+                <td className="r"><Badge k={v.ok ? "yes" : "hold"} dot>{v.badge}</Badge></td></tr>
+            ))}
+          </tbody></table>
+        </div>
+        <div className="card">
+          <div className="card-h" style={{ paddingBottom: 6 }}><div><div className="t">WhatsApp quality watch</div><div className="st">Active shops whose number Meta rates Medium or Low.</div></div></div>
+          <table className="tbl"><tbody>{qualityWatch.map((x) => (
+            <tr key={x.shop}><td><Link className="link mono" to={`/ops/shops/${encodeURIComponent(x.shop)}`}>{x.shop}</Link></td>
+              <td className="r"><Badge k={x.quality === "RED" ? "no" : "hold"} dot>{x.quality === "RED" ? "Low" : "Medium"}</Badge></td></tr>
+          ))}</tbody></table>
+          {!qualityWatch.length && <div className="empty">Every number is rated High.</div>}
+        </div>
       </div>
 
     </>

@@ -2,7 +2,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Form, redirect, useActionData, useLoaderData, useNavigation } from "react-router";
 import { ipAllowed, login, opsConfigured } from "../ops.server";
 
-export const loader = async ({ request }: LoaderFunctionArgs) => ({ configured: opsConfigured(), allowed: ipAllowed(request) });
+export const loader = async ({ request }: LoaderFunctionArgs) => ({ configured: opsConfigured(), allowed: await ipAllowed(request) });
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const form = await request.formData();
@@ -24,7 +24,7 @@ export default function OpsLogin() {
           </div>
         </div>
         <div className="card" style={{ padding: 28 }}>
-          <h1 className="h1" style={{ fontSize: 20, textAlign: "center" }}>Sign in to MFS Ops</h1>
+          <h1 className="h1" style={{ fontSize: 20, textAlign: "center" }}>Sign in to Sendev Ops</h1>
           <p className="small faint" style={{ textAlign: "center", margin: "6px 0 22px" }}>Internal team only. Merchants sign in through Shopify.</p>
           {!configured ? (
             <div className="note">Set OPS_PASSWORD in the server .env to turn on the console.</div>
