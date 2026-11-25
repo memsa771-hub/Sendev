@@ -1,5 +1,6 @@
 // React versions of the building blocks in MFS-Design.html (classes come from app/styles/mfs.css).
 import type { ReactNode } from "react";
+import { useEffect, useState } from "react";
 
 const P = {
   home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
@@ -114,3 +115,22 @@ export const SCHEMES: Record<string, { name: string; tag: string; tone: Tone; de
 /** Fills {{n}} with sample values; a missing value stays visible as {{n}}. */
 export const fill = (body: string, values: string[]) =>
   body.replace(/\{\{\s*(\d+)\s*\}\}/g, (m, i) => values[Number(i) - 1] || m);
+
+const DATE: Intl.DateTimeFormatOptions = { day: "numeric", month: "short", year: "numeric" };
+const DATE_TIME: Intl.DateTimeFormatOptions = { ...DATE, hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+
+/**
+ * A date or time. The server and the browser's first render both show UTC in one fixed format, so the page
+ * hydrates cleanly whatever the server's locale or time zone; right after, it switches to the viewer's local time.
+ */
+export function When({ at, date }: { at: string | number | Date; date?: boolean }) {
+  const d = new Date(at);
+  const opts = date ? DATE : DATE_TIME;
+  const fixed = `${d.toLocaleString("en-GB", { ...opts, timeZone: "UTC" })}${date ? "" : " UTC"}`;
+  const [text, setText] = useState(fixed);
+  useEffect(() => setText(d.toLocaleString(undefined, opts)), [d.getTime(), date]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <time dateTime={d.toISOString()} title={d.toISOString()}>{text}</time>;
+}
+
+/** Numbers with thousands separators that look the same on the server and in every browser. */
+export const num = (n: number) => n.toLocaleString("en-US");

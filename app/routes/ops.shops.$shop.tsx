@@ -1,10 +1,10 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { Link, useFetcher, useLoaderData } from "react-router";
+import { Link, redirect, useFetcher, useLoaderData } from "react-router";
 import db from "../db.server";
 import { audit, requireOps } from "../ops.server";
 import { flushQueue } from "../whatsapp/queue.server";
 import { redactShop } from "../whatsapp/redact.server";
-import { Badge, PageHead, Switch } from "../components/ui";
+import { Badge, PageHead, Switch, When } from "../components/ui";
 import { extendPlan, planStatus } from "../whatsapp/plans.server";
 import { cartHours } from "../whatsapp/logic";
 import { getCatalog } from "../whatsapp/platform.server";
@@ -170,7 +170,8 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     if (form.get("confirm") !== shop) return { message: "Type the shop domain exactly to confirm." };
     await audit(actor, "redact", shop, "Manual data redaction from ops console");
     await redactShop(shop);
-    return { message: "All data for this shop was deleted." };
+    // The shop no longer exists here, so go back to the list instead of reloading an empty page.
+    return redirect(`/ops?deleted=${encodeURIComponent(shop)}`);
   }
   return { message: "Unknown action" };
 };
@@ -185,7 +186,7 @@ export default function OpsShop() {
     <>
       <PageHead eyebrow={<Link className="link" to="/ops">← All shops</Link>} title={d.shop}
         lede={`${d.installed ? "Installed" : "Uninstalled"} · ${d.connection}${d.s ? ` · language ${d.s.language}` : ""}`}
-        actions={d.s?.suspended ? <Badge k="no" dot>Suspended</Badge> : <Badge k="yes" dot>Active</Badge>} />
+        actions={d.s?.suspended ? <Badge k="no" dot>Suspended</Badge> : d.installed ? <Badge k="yes" dot>Active</Badge> : <Badge dot>Uninstalled</Badge>} />
       {f.data && <div className="toast-ok">{f.data.message}{"key" in f.data && <div className="mono small">{String(f.data.key)}</div>}</div>}
 
       {d.s && (
@@ -205,7 +206,7 @@ export default function OpsShop() {
             <div className="card pad stack" style={{ gap: 10 }}>
               <div className="t">Timing · this shop only</div>
               <div className="small faint">Overrides the merchant&apos;s choice for this shop. Values outside the platform options are allowed.</div>
-              <f.Form method="post" className="row">
+              <f.Form method="post" className="row" style={{ flexWrap: "wrap" }}>
                 <input type="hidden" name="intent" value="timing" />
                 <span className="small" style={{ width: 120 }}>COD reminders</span>
                 <input className="input num" name="retries" type="number" min={0} max={10} defaultValue={d.s.retries} style={{ width: 70 }} disabled={ro} aria-label="Reminders" />
@@ -214,11 +215,11 @@ export default function OpsShop() {
                 <span className="small faint">hours</span>
                 <button className="btn sm" disabled={ro}>Save</button>
               </f.Form>
-              <f.Form method="post" className="row">
+              <f.Form method="post" className="row" style={{ flexWrap: "wrap" }}>
                 <input type="hidden" name="intent" value="cart_hours" />
                 <span className="small" style={{ width: 120 }}>Cart reminders</span>
                 {d.cartHours.map((h, i) => (
-                  <input key={i} className="input num" name={`h${i + 1}`} type="number" min={1} max={720} defaultValue={h} style={{ width: 70 }} disabled={ro} aria-label={`Reminder ${i + 1} hours`} />
+                  <input key={i} className="input num" name={`h${i + 1}`} type="number" min={1} max={720} defaultValue={h} style={{ width: 62 }} disabled={ro} aria-label={`Reminder ${i + 1} hours`} />
                 ))}
                 <span className="small faint">hours</span>
                 <button className="btn sm" disabled={ro}>Save</button>
@@ -231,7 +232,7 @@ export default function OpsShop() {
             <div className="card pad stack" style={{ gap: 10 }}>
               <div className="t">Queue</div>
               <button className="btn" disabled={ro} onClick={() => post({ intent: "flush" })}>Clear this shop&apos;s queue now</button>
-              <div className="small faint">Merchant settings: {d.s.retries} reminder(s) every {d.s.retryWaitHours}h, auto-cancel {d.s.cancelAfterHours ? `after ${d.s.cancelAfterHours}h` : "off"}. Last changed {new Date(d.s.updatedAt).toLocaleString()}.</div>
+              <div className="small faint">Merchant settings: {d.s.retries} reminder(s) every {d.s.retryWaitHours}h, auto-cancel {d.s.cancelAfterHours ? `after ${d.s.cancelAfterHours}h` : "off"}. Last changed <When at={d.s.updatedAt} />.</div>
             </div>
           </div>
         </div>
@@ -248,7 +249,7 @@ export default function OpsShop() {
             </select>
             <button className="btn" disabled={ro}>Set plan</button>
           </f.Form>
-          <div className="row">
+          <div className="row" style={{ flexWrap: "wrap" }}>
             <button className="btn" disabled={ro} onClick={() => post({ intent: "credits" })}>Reset AI credits</button>
             <button className="btn" disabled={ro || !d.hasOwnConnection} onClick={() => confirm("Remove this shop's WhatsApp connection?") && post({ intent: "disconnect" })}>Disconnect WhatsApp</button>
             <a className="btn" href={`/ops/shops/${encodeURIComponent(d.shop)}/export`}>Export shop data</a>
@@ -258,7 +259,7 @@ export default function OpsShop() {
           </div>
           <f.Form method="post" className="row">
             <input type="hidden" name="intent" value="extend" />
-            <span className="small faint">{d.planEnds ? `Ends ${new Date(d.planEnds).toLocaleDateString()}. Extend by` : "No end date (override or development store)."}</span>
+            <span className="small faint">{d.planEnds ? <>Ends <When at={d.planEnds} date />. Extend by</> : "No end date (override or development store)."}</span>
             {d.planEnds && <>
               <input className="input num" name="days" type="number" min={1} max={365} defaultValue={7} style={{ width: 80 }} disabled={ro} aria-label="Days" />
               <span className="small faint">days</span>
@@ -298,7 +299,7 @@ export default function OpsShop() {
         <div className="card">
           <div className="card-h" style={{ paddingBottom: 6 }}><div className="t">Recent setting changes</div></div>
           <table className="tbl">
-            <tbody>{d.changes.map((c) => <tr key={c.id}><td className="small faint">{new Date(c.at).toLocaleString()}</td><td>{c.who}</td><td className="mono small">{c.key}</td><td className="small">{c.from} → {c.to}</td></tr>)}</tbody>
+            <tbody>{d.changes.map((c) => <tr key={c.id}><td className="small faint"><When at={c.at} /></td><td>{c.who}</td><td className="mono small">{c.key}</td><td className="small">{c.from} → {c.to}</td></tr>)}</tbody>
           </table>
           {!d.changes.length && <div className="empty">No setting changes yet.</div>}
         </div>
@@ -306,7 +307,7 @@ export default function OpsShop() {
           <div className="card-h" style={{ paddingBottom: 6 }}><div className="t">Customer data requests</div></div>
           <table className="tbl">
             <tbody>{d.exports.map((x) => (
-              <tr key={x.id}><td className="small faint">{new Date(x.at).toLocaleString()}</td><td className="mono small">{x.kind}</td>
+              <tr key={x.id}><td className="small faint"><When at={x.at} /></td><td className="mono small">{x.kind}</td>
                 <td className="r"><a className="link" href={`/ops/shops/${encodeURIComponent(d.shop)}/export?id=${x.id}`}>Download</a>{" · "}
                   <button className="link" style={{ color: "var(--no)", background: "none", border: 0, padding: 0, cursor: "pointer" }} disabled={ro}
                     onClick={() => confirm("Delete this stored request?") && post({ intent: "export_delete", id: x.id })}>Delete</button></td></tr>
@@ -321,7 +322,7 @@ export default function OpsShop() {
           <div className="card-h" style={{ paddingBottom: 6 }}><div className="t">Recent messages</div></div>
           <table className="tbl">
             <thead><tr><th>Time</th><th>Order</th><th>Template</th><th>Status</th></tr></thead>
-            <tbody>{d.recent.map((m) => <tr key={m.id}><td className="small faint">{new Date(m.at).toLocaleString()}</td><td className="mono">{m.order ?? "—"}</td><td className="mono small">{m.template}</td><td className="small">{m.status}{m.error ? ` — ${m.error}` : ""}</td></tr>)}</tbody>
+            <tbody>{d.recent.map((m) => <tr key={m.id}><td className="small faint"><When at={m.at} /></td><td className="mono">{m.order ?? "—"}</td><td className="mono small">{m.template}</td><td className="small">{m.status}{m.error ? ` — ${m.error}` : ""}</td></tr>)}</tbody>
           </table>
           {!d.recent.length && <div className="empty">No messages.</div>}
         </div>
@@ -336,7 +337,7 @@ export default function OpsShop() {
             <div className="card-h" style={{ paddingBottom: 6 }}><div className="t">Opt-in records</div></div>
             <table className="tbl">
               <thead><tr><th>Time</th><th>Phone</th><th>Event</th><th>Source</th></tr></thead>
-              <tbody>{d.consent.map((c) => <tr key={c.id}><td className="small faint">{new Date(c.at).toLocaleString()}</td><td className="mono small">+{c.phone}</td><td>{c.event === "opt_in" ? "Opted in" : "Opted out"}</td><td className="small">{c.source}{c.order ? ` · ${c.order.split("/").pop()}` : ""}</td></tr>)}</tbody>
+              <tbody>{d.consent.map((c) => <tr key={c.id}><td className="small faint"><When at={c.at} /></td><td className="mono small">+{c.phone}</td><td>{c.event === "opt_in" ? "Opted in" : "Opted out"}</td><td className="small">{c.source}{c.order ? ` · ${c.order.split("/").pop()}` : ""}</td></tr>)}</tbody>
             </table>
             {!d.consent.length && <div className="empty">No opt-in records yet.</div>}
           </div>
@@ -347,7 +348,7 @@ export default function OpsShop() {
         <div className="card">
           <div className="card-h" style={{ paddingBottom: 6 }}><div className="t">Changes to this shop</div></div>
           <table className="tbl">
-            <tbody>{d.audit.map((a) => <tr key={a.id}><td className="small faint">{new Date(a.at).toLocaleString()}</td><td>{a.actor}</td><td className="mono small">{a.action}</td><td className="small">{a.detail}</td></tr>)}</tbody>
+            <tbody>{d.audit.map((a) => <tr key={a.id}><td className="small faint"><When at={a.at} /></td><td>{a.actor}</td><td className="mono small">{a.action}</td><td className="small">{a.detail}</td></tr>)}</tbody>
           </table>
           {!d.audit.length && <div className="empty">No changes yet.</div>}
         </div>

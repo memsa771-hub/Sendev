@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import db from "../db.server";
 import { audit, checkPassword, clientIp, hashPassword, requireOps } from "../ops.server";
 import { newTotpSecret } from "../whatsapp/totp";
-import { Badge, PageHead } from "../components/ui";
+import { Badge, PageHead, When } from "../components/ui";
 
 const ROLES = { full: "Full control", readonly: "Read-only", billing: "Billing only" } as const;
 type Role = keyof typeof ROLES;
@@ -127,7 +127,7 @@ function UserRow({ u, ro, me }: { u: Awaited<ReturnType<typeof loader>>["users"]
         </select>
       </td>
       <td><Badge k={u.status === "active" ? "yes" : "no"} dot>{u.status}</Badge></td>
-      <td className="small faint">{new Date(u.createdAt).toLocaleDateString()}</td>
+      <td className="small faint"><When at={u.createdAt} date /></td>
       <td className="r">
         <div className="row" style={{ gap: 6, justifyContent: "flex-end", flexWrap: "nowrap" }}>
           <button className="btn sm ghost" disabled={off} onClick={() => confirm(`Give ${u.name} a new password and authenticator key? Their current ones stop working.`) && post({ intent: "reset" })}>Reset sign-in</button>

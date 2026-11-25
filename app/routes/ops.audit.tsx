@@ -2,7 +2,7 @@ import type { LoaderFunctionArgs } from "react-router";
 import { Form, Link, useLoaderData, useSearchParams } from "react-router";
 import db from "../db.server";
 import { auditWhere, requireOps } from "../ops.server";
-import { PageHead } from "../components/ui";
+import { PageHead, When, num } from "../components/ui";
 
 const PAGE = 100;
 
@@ -33,7 +33,7 @@ export default function Audit() {
       <PageHead title="Audit log" lede="Every sign-in and change made in the Ops console. Entries can't be edited or deleted." />
       <div className="card">
         <Form method="get" className="row" style={{ padding: 16, gap: 10, flexWrap: "wrap" }}>
-          <div className="t" style={{ marginInlineEnd: "auto" }}>{total.toLocaleString()} entries</div>
+          <div className="t" style={{ marginInlineEnd: "auto" }}>{num(total)} entries</div>
           <input className="input" name="who" defaultValue={params.get("who") ?? ""} placeholder="Who" style={{ width: 150 }} aria-label="Who" />
           <select className="select" name="action" defaultValue={params.get("action") ?? ""} style={{ width: 190 }} aria-label="Action">
             <option value="">Any action</option>{actions.map((a) => <option key={a}>{a}</option>)}
@@ -49,7 +49,7 @@ export default function Audit() {
           <thead><tr><th>Time</th><th>Who</th><th>Action</th><th>Shop</th><th>Detail</th></tr></thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.id}><td className="small faint">{new Date(r.createdAt).toLocaleString()}</td><td>{r.actor}</td><td className="mono small">{r.action}</td>
+              <tr key={r.id}><td className="small faint"><When at={r.createdAt} /></td><td>{r.actor}</td><td className="mono small">{r.action}</td>
                 <td className="mono small">{r.shop ? <Link className="link" to={`/ops/shops/${encodeURIComponent(r.shop)}`}>{r.shop}</Link> : ""}</td><td className="small">{r.detail ?? ""}</td></tr>
             ))}
           </tbody>

@@ -3,7 +3,7 @@ import { Form, Link, useFetcher, useLoaderData, useSearchParams } from "react-ro
 import db from "../db.server";
 import { audit, requireOps } from "../ops.server";
 import { flushQueue } from "../whatsapp/queue.server";
-import { Badge, PageHead, type Tone } from "../components/ui";
+import { Badge, PageHead, type Tone, When, num } from "../components/ui";
 import { GRAPH_VERSION } from "../whatsapp/config.server";
 import { apiVersion } from "../shopify.server";
 import { planOf } from "../whatsapp/plans.server";
@@ -159,12 +159,13 @@ export default function OpsHome() {
     <>
       <PageHead title="Shops & health" lede={ro ? "Read-only access: you can view everything but not change it." : "Every shop running the app, and the shared send queue."} />
       <div className="card kpis" style={{ marginBottom: 16 }}>
-        <div className="kpi hero"><div className="kpi-l">Delivery rate · 7 days</div><div className="kpi-v">{health.deliveryRate ?? "—"}{health.deliveryRate !== null && "%"}</div><div className="kpi-d">{health.sent7d.toLocaleString()} messages</div></div>
+        <div className="kpi hero"><div className="kpi-l">Delivery rate · 7 days</div><div className="kpi-v">{health.deliveryRate ?? "—"}{health.deliveryRate !== null && "%"}</div><div className="kpi-d">{num(health.sent7d)} messages</div></div>
         <div className="kpi"><div className="kpi-l">Queue depth</div><div className="kpi-v">{health.queueDepth}</div><div className="kpi-d">P0 {health.byTier[0] ?? 0} · P1 {health.byTier[1] ?? 0} · P2 {health.byTier[2] ?? 0} · P3 {health.byTier[3] ?? 0}</div></div>
         <div className="kpi"><div className="kpi-l">Oldest waiting</div><div className="kpi-v">{health.oldestMinutes} min</div><div className="kpi-d">since it was due</div></div>
         <div className="kpi"><div className="kpi-l">Failed · 24h</div><div className="kpi-v">{health.failed24h}</div><div className="kpi-d">see each shop for reasons</div></div>
       </div>
 
+      {params.get("deleted") && <div className="toast-ok" style={{ marginBottom: 16 }}>All data for {params.get("deleted")} was deleted.</div>}
       <div className="card" style={{ marginBottom: 24 }}>
         <Form method="get" className="row" style={{ padding: 16, gap: 10 }}>
           <div className="t" style={{ marginInlineEnd: "auto" }}>Shops ({shops.length})</div>
@@ -185,8 +186,8 @@ export default function OpsHome() {
                 <td><Link className="link mono" to={`/ops/shops/${encodeURIComponent(s.shop)}`}>{s.shop}</Link>{s.kills.length > 0 && <div className="small" style={{ color: "var(--no)" }}>Off: {s.kills.join(", ")}</div>}</td>
                 <td><Badge k={TONE[s.status]} dot>{s.status}</Badge></td>
                 <td>{s.plan}{s.tags.length > 0 && <div className="small faint">{s.tags.join(", ")}</div>}</td>
-                <td className="small faint">{s.installed ? new Date(s.installed).toLocaleDateString() : "—"}</td>
-                <td className="small faint">{s.lastActive ? new Date(s.lastActive).toLocaleDateString() : "—"}</td>
+                <td className="small faint">{s.installed ? <When at={s.installed} date /> : "—"}</td>
+                <td className="small faint">{s.lastActive ? <When at={s.lastActive} date /> : "—"}</td>
                 <td className="small">{s.quality ?? "—"}</td>
                 <td className="r num">{s.messages7d}</td>
                 <td className="r num">{s.deliveryRate ?? "—"}{s.deliveryRate !== null && "%"}</td>
@@ -245,7 +246,7 @@ export default function OpsHome() {
           <fetcher.Form method="post"><input type="hidden" name="intent" value="bulk_export" /><button className="btn" disabled={ro}>Export all shops</button></fetcher.Form>
           <div className="small faint">Downloads stay available for {EXPORT_DAYS} days.</div>
           <div className="stat-list">{exportsList.map((x) => (
-            <div key={x.id}><span className="muted">{new Date(x.at).toLocaleString()}</span>
+            <div key={x.id}><span className="muted"><When at={x.at} /></span>
               <span>{x.expired ? <span className="faint">Expired</span> : <a className="link" href={`/ops/shops/_platform/export?id=${x.id}`}>Download</a>}{" · "}
                 <button className="link" style={{ color: "var(--no)", background: "none", border: 0, padding: 0, cursor: "pointer" }} disabled={ro}
                   onClick={() => fetcher.submit({ intent: "export_delete", id: x.id }, { method: "post" })}>Delete</button></span></div>
@@ -259,7 +260,7 @@ export default function OpsHome() {
           <table className="tbl"><tbody>
             {([["Shopify Admin API", versions.shopify], ["Meta Graph API (WhatsApp)", versions.meta]] as const).map(([name, v]) => (
               <tr key={name}><td>{name}</td><td className="mono">{v.v}</td>
-                <td className="small faint">{v.ends ? `supported to about ${new Date(v.ends).toLocaleDateString()}` : ""}</td>
+                <td className="small faint">{v.ends ? <>supported to about <When at={v.ends} date /></> : ""}</td>
                 <td className="r"><Badge k={v.ok ? "yes" : "hold"} dot>{v.badge}</Badge></td></tr>
             ))}
           </tbody></table>
