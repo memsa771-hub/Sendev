@@ -2,13 +2,13 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Link, redirect, useFetcher, useLoaderData } from "react-router";
 import db from "../db.server";
 import { audit, requireOps } from "../ops.server";
-import { flushQueue } from "../whatsapp/queue.server";
+import { flushQueue, resendMessages } from "../whatsapp/queue.server";
 import { redactShop } from "../whatsapp/redact.server";
-import { Badge, PageHead, Switch, When } from "../components/ui";
+import { Badge, PageHead, ShopTabs, Switch, When } from "../components/ui";
 import { extendPlan, planStatus } from "../whatsapp/plans.server";
 import { cartHours } from "../whatsapp/logic";
 import { getCatalog } from "../whatsapp/platform.server";
-import { FREE_QUESTIONS } from "../whatsapp/ai.server";
+import { freeQuestions } from "../whatsapp/ai.server";
 import { revokeKey, rotateKey } from "../whatsapp/apikeys.server";
 import { getSettings, updateSettings } from "../whatsapp/settings.server";
 
@@ -54,7 +54,8 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     notes: s?.opsNotes ?? "",
     aiUsed: ai?.used ?? 0,
     aiOwnKey: ai?.provider ?? null,
-    aiFree: FREE_QUESTIONS,
+    aiFree: await freeQuestions(shop),
+    failed7d: await db.message.count({ where: { shop, status: "failed", createdAt: { gte: new Date(Date.now() - 7 * 86_400_000) } } }),
     apiKey: apiKey ? { last4: apiKey.last4, webhookUrl: apiKey.webhookUrl ?? "" } : null,
     changes: changes.map((c) => ({ id: c.id, at: c.createdAt.toISOString(), who: c.actor ?? c.actorType, key: c.key, from: c.oldValue, to: c.newValue })),
     exports: exports.map((x) => ({ id: x.id, kind: x.kind, at: x.createdAt.toISOString() })),
@@ -161,6 +162,12 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     if (count) await audit(actor, "export_delete", shop, String(form.get("id")));
     return { message: count ? "Export deleted." : "That export was already gone." };
   }
+  if (intent === "resend_failed") {
+    const failed = await db.message.findMany({ where: { shop, status: "failed", createdAt: { gte: new Date(Date.now() - 7 * 86_400_000) } }, select: { id: true } });
+    const r = await resendMessages(shop, failed.map((m) => m.id));
+    await audit(actor, "resend_failed", shop, `${r.resent} resent, ${r.skipped} skipped${r.reason ? `: ${r.reason}` : ""}`);
+    return { message: r.reason ? `Nothing resent: ${r.reason}` : `${r.resent} message(s) queued again${r.skipped ? `, ${r.skipped} skipped (answered, switched off or opted out)` : ""}.` };
+  }
   if (intent === "flush") {
     const r = await flushQueue(shop);
     await audit(actor, "clear_queue_shop", shop, `flushed ${r.flushed}, still waiting ${r.left}`);
@@ -187,6 +194,7 @@ export default function OpsShop() {
       <PageHead eyebrow={<Link className="link" to="/ops">← All shops</Link>} title={d.shop}
         lede={`${d.installed ? "Installed" : "Uninstalled"} · ${d.connection}${d.s ? ` · language ${d.s.language}` : ""}`}
         actions={d.s?.suspended ? <Badge k="no" dot>Suspended</Badge> : d.installed ? <Badge k="yes" dot>Active</Badge> : <Badge dot>Uninstalled</Badge>} />
+      <ShopTabs shop={d.shop} role={d.role} />
       {f.data && <div className="toast-ok">{f.data.message}{"key" in f.data && <div className="mono small">{String(f.data.key)}</div>}</div>}
 
       {d.s && (
@@ -241,31 +249,17 @@ export default function OpsShop() {
       <div className="grid g2" style={{ marginBottom: 16 }}>
         <div className="card pad stack" style={{ gap: 12 }}>
           <div className="t">Plan and account</div>
-          <div className="small faint">Current plan: {d.plan}. AI Command: {d.aiOwnKey ? `using the shop's own ${d.aiOwnKey} key, ` : ""}{d.aiUsed} of {d.aiFree} free questions used (Reset gives them back).</div>
-          <f.Form method="post" className="row">
-            <input type="hidden" name="intent" value="plan" />
-            <select className="select" name="plan" defaultValue={d.planOverride} disabled={ro} aria-label="Plan override">
-              <option value="">No override (use Shopify billing)</option><option>Free</option><option>Basic</option><option>Standard</option><option>Business</option>
-            </select>
-            <button className="btn" disabled={ro}>Set plan</button>
-          </f.Form>
+          <div className="small faint">{d.plan} plan{d.planEnds ? <>, ends <When at={d.planEnds} date /></> : ", no end date"}. AI Command: {d.aiOwnKey ? `own ${d.aiOwnKey} key, ` : ""}{d.aiUsed} of {d.aiFree} free questions used.</div>
+          <div><Link className="btn primary" to={`/ops/shops/${encodeURIComponent(d.shop)}/billing`}>Plan &amp; billing: change plan, limits, discount →</Link></div>
           <div className="row" style={{ flexWrap: "wrap" }}>
             <button className="btn" disabled={ro} onClick={() => post({ intent: "credits" })}>Reset AI credits</button>
             <button className="btn" disabled={ro || !d.hasOwnConnection} onClick={() => confirm("Remove this shop's WhatsApp connection?") && post({ intent: "disconnect" })}>Disconnect WhatsApp</button>
+            <button className="btn" disabled={ro || !d.failed7d} onClick={() => confirm(`Send the ${d.failed7d} failed message(s) from the last 7 days again?`) && post({ intent: "resend_failed" })}>Resend failed ({d.failed7d})</button>
             <a className="btn" href={`/ops/shops/${encodeURIComponent(d.shop)}/export`}>Export shop data</a>
             <a className="btn" href={`/ops/shops/${encodeURIComponent(d.shop)}/export?format=consent`}>Opt-in records (CSV)</a>
             <a className="btn" href={`/ops/shops/${encodeURIComponent(d.shop)}/export?format=audit`}>Audit trail (CSV)</a>
             <a className="btn" href={`/ops/shops/${encodeURIComponent(d.shop)}/view`} style={{ color: "var(--no)" }}>View as this shop</a>
           </div>
-          <f.Form method="post" className="row">
-            <input type="hidden" name="intent" value="extend" />
-            <span className="small faint">{d.planEnds ? <>Ends <When at={d.planEnds} date />. Extend by</> : "No end date (override or development store)."}</span>
-            {d.planEnds && <>
-              <input className="input num" name="days" type="number" min={1} max={365} defaultValue={7} style={{ width: 80 }} disabled={ro} aria-label="Days" />
-              <span className="small faint">days</span>
-              <button className="btn" disabled={ro}>Extend</button>
-            </>}
-          </f.Form>
         </div>
         <div className="stack">
         <div className="card pad stack" style={{ gap: 10 }}>

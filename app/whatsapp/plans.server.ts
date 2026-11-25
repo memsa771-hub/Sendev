@@ -1,7 +1,12 @@
 // Which plan a shop is on, how long it lasts and how many messages are left.
 // The database is the source of truth and is always checked on the server.
+// Plan details come from the Ops-editable catalog (pricing.server.ts); per-shop Ops overrides apply on top.
 import db from "../db.server";
-import { PLAN_FEATURES, PLAN_INFO, type Feature, type PlanName } from "./plans";
+import { type Feature, type PlanName } from "./plans";
+import { billingEvent, getPlanCatalog, type Catalog } from "./pricing.server";
+
+/** Where the current plan comes from. */
+export type PlanSource = "override" | "shopify" | "ops" | "manual" | "dev" | "trial";
 
 export type PlanStatus = {
   plan: PlanName;
@@ -9,49 +14,69 @@ export type PlanStatus = {
   endsAt: Date | null;
   periodStart: Date;
   used: number;
+  /** Messages allowed this period, after Ops overrides and extra messages. null = unlimited. */
   limit: number | null;
+  /** The plan's own limit before Ops changes. */
+  planLimit: number | null;
+  bonus: number;
   seats: number | null;
+  features: Feature[];
+  grants: Feature[];
   devStore: boolean;
   override: boolean;
+  source: PlanSource;
 };
 
 const DAY = 86_400_000;
 
-export async function planStatus(shop: string): Promise<PlanStatus> {
-  const [s, b] = await Promise.all([
-    db.shopSettings.findUnique({ where: { shop }, select: { planOverride: true } }),
+export async function planStatus(shop: string, catalog?: Catalog): Promise<PlanStatus> {
+  const [s, b, cat] = await Promise.all([
+    db.shopSettings.findUnique({ where: { shop }, select: { planOverride: true, msgLimitOverride: true, bonusMessages: true, bonusPeriodStart: true, seatsOverride: true, featureGrants: true } }),
     db.billingPlan.findUnique({ where: { shop } }),
+    catalog ? Promise.resolve(catalog) : getPlanCatalog(),
   ]);
   const now = Date.now();
   let plan: PlanName = "Free";
   let start = b?.installedAt ?? new Date();
-  let endsAt: Date | null = new Date(start.getTime() + PLAN_INFO.Free.days * DAY);
-  const override = Boolean(s?.planOverride && s.planOverride in PLAN_INFO);
+  let endsAt: Date | null = new Date(start.getTime() + cat.Free.days * DAY);
+  let source: PlanSource = "trial";
+  const override = Boolean(s?.planOverride && s.planOverride in cat);
 
   if (override) {
     plan = s!.planOverride as PlanName;
     endsAt = null;
-  } else if (b?.planName && b.planName in PLAN_INFO && b.periodEnds && b.periodEnds.getTime() > now) {
+    source = "override";
+  } else if (b?.planName && b.planName in cat && b.periodEnds && b.periodEnds.getTime() > now) {
     plan = b.planName as PlanName;
     start = b.purchasedAt ?? start;
     endsAt = b.periodEnds;
+    source = b.status === "GRANT" ? "ops" : b.status === "MANUAL" ? "manual" : "shopify";
   } else if (b?.isDevStore) {
     // Development stores can use everything, so the whole app can be tested without a charge.
     plan = "Business";
     endsAt = null;
+    source = "dev";
   }
-  const info = PLAN_INFO[plan];
+  const info = cat[plan];
   const used = await db.message.count({ where: { shop, createdAt: { gte: start }, status: { in: ["sent", "delivered", "read", "queued", "processing"] } } });
+  const bonus = s?.bonusPeriodStart && s.bonusPeriodStart.getTime() === start.getTime() ? s.bonusMessages : 0;
+  const base = s?.msgLimitOverride === -1 ? null : s?.msgLimitOverride ?? info.messages;
+  const grants = (JSON.parse(s?.featureGrants ?? "[]") as Feature[]).filter((f) => !info.features.includes(f));
   return {
     plan,
     active: !endsAt || endsAt.getTime() > now,
     endsAt,
     periodStart: start,
     used,
-    limit: info.messages,
-    seats: info.seats,
+    limit: base === null ? null : base + bonus,
+    planLimit: info.messages,
+    bonus,
+    seats: s?.seatsOverride === -1 ? null : s?.seatsOverride ?? info.seats,
+    features: [...info.features, ...grants],
+    grants,
     devStore: Boolean(b?.isDevStore),
     override,
+    source,
   };
 }
 
@@ -61,31 +86,40 @@ export async function planOf(shop: string): Promise<PlanName> {
 
 export async function hasFeature(shop: string, f: Feature) {
   const p = await planStatus(shop);
-  return p.active && PLAN_FEATURES[p.plan].includes(f);
+  return p.active && p.features.includes(f);
 }
 
 /** Why a new WhatsApp template message can't be sent right now, or null if it can. */
 export async function sendingBlocked(shop: string): Promise<string | null> {
   const p = await planStatus(shop);
   if (!p.active) return `Your ${p.plan} plan ended. Choose a plan to keep sending.`;
-  if (p.limit !== null && p.used >= p.limit) return `Your ${p.plan} plan's ${p.limit.toLocaleString()} messages are used up.`;
+  if (p.limit !== null && p.used >= p.limit) return `Your ${p.plan} plan's ${p.limit.toLocaleString("en-US")} messages are used up.`;
   return null;
 }
 
 /** Starts a new plan period when Shopify reports a paid one-time purchase we haven't seen before. */
 export async function activatePurchase(shop: string, purchase: { id: string; name: string; status: string; test?: boolean }) {
-  if (purchase.status !== "ACTIVE" || !(purchase.name in PLAN_INFO)) return false;
+  const cat = await getPlanCatalog();
+  if (purchase.status !== "ACTIVE" || !(purchase.name in cat)) return false;
   if (await db.planPurchase.findUnique({ where: { id: purchase.id } })) return false;
   const name = purchase.name as PlanName;
   const now = new Date();
+  // The price the merchant was shown when they clicked (discounts, sale or coupon), if we have it.
+  const quote = await db.planQuote.findFirst({ where: { shop, plan: name, createdAt: { gte: new Date(now.getTime() - 3 * DAY) } }, orderBy: { createdAt: "desc" } });
+  const amount = quote?.amount ?? cat[name].price;
   await db.$transaction([
-    db.planPurchase.create({ data: { id: purchase.id, shop, plan: name, amount: PLAN_INFO[name].price, test: Boolean(purchase.test) } }),
+    db.planPurchase.create({ data: { id: purchase.id, shop, plan: name, amount, test: Boolean(purchase.test) } }),
     db.billingPlan.upsert({
       where: { shop },
-      create: { shop, planName: name, purchasedAt: now, periodEnds: new Date(now.getTime() + PLAN_INFO[name].days * DAY), status: "ACTIVE" },
-      update: { planName: name, purchasedAt: now, periodEnds: new Date(now.getTime() + PLAN_INFO[name].days * DAY), status: "ACTIVE" },
+      create: { shop, planName: name, purchasedAt: now, periodEnds: new Date(now.getTime() + cat[name].days * DAY), status: "ACTIVE" },
+      update: { planName: name, purchasedAt: now, periodEnds: new Date(now.getTime() + cat[name].days * DAY), status: "ACTIVE" },
     }),
+    ...(quote?.coupon ? [db.coupon.updateMany({ where: { code: quote.coupon }, data: { uses: { increment: 1 } } }), db.shopSettings.updateMany({ where: { shop }, data: { coupon: null } })] : []),
   ]);
+  await billingEvent({
+    shop, type: "purchase", plan: name, amount, actor: "merchant",
+    detail: `${purchase.test ? "Test charge. " : ""}${quote && quote.amount !== quote.basePrice ? `$${quote.basePrice} less ${quote.source}${quote.coupon ? ` ${quote.coupon}` : ""}` : "Full price"}`,
+  });
   return true;
 }
 
@@ -106,14 +140,71 @@ export async function claimSeat(shop: string, staff: string): Promise<string | n
  */
 export async function extendPlan(shop: string, days: number) {
   const p = await planStatus(shop);
-  if (p.override) return { ok: false as const, message: "This shop is on an Ops plan override, which never ends. Remove the override first." };
+  if (p.override) return { ok: false as const, message: "This shop is on a permanent plan, which never ends. Remove it first." };
   if (!p.endsAt) return { ok: false as const, message: "This plan has no end date." };
   const base = Math.max(Date.now(), p.endsAt.getTime());
   const periodEnds = new Date(base + days * DAY);
+  const status = p.source === "shopify" ? "ACTIVE" : p.source === "manual" ? "MANUAL" : "GRANT";
   await db.billingPlan.upsert({
     where: { shop },
-    create: { shop, planName: p.plan, purchasedAt: p.periodStart, periodEnds, status: "ACTIVE" },
-    update: { planName: p.plan, purchasedAt: p.periodStart, periodEnds },
+    create: { shop, planName: p.plan, purchasedAt: p.periodStart, periodEnds, status },
+    update: { planName: p.plan, purchasedAt: p.periodStart, periodEnds, status },
   });
   return { ok: true as const, message: `${p.plan} plan now ends ${periodEnds.toDateString()}.`, from: p.endsAt, to: periodEnds };
+}
+
+/**
+ * Ops: move a shop to a plan (upgrade or downgrade). With days, it runs for that long from today and the
+ * message count starts again; without, it's permanent until removed. Shopify billing is not charged.
+ */
+export async function grantPlan(shop: string, plan: PlanName, days: number | null) {
+  const now = new Date();
+  if (days === null) {
+    await db.shopSettings.update({ where: { shop }, data: { planOverride: plan } });
+    return `${plan} plan set permanently (until you remove it).`;
+  }
+  const periodEnds = new Date(now.getTime() + days * DAY);
+  await db.$transaction([
+    db.shopSettings.update({ where: { shop }, data: { planOverride: null } }),
+    db.billingPlan.upsert({
+      where: { shop },
+      create: { shop, planName: plan, purchasedAt: now, periodEnds, status: "GRANT" },
+      update: { planName: plan, purchasedAt: now, periodEnds, status: "GRANT" },
+    }),
+  ]);
+  return `${plan} plan for ${days} days, until ${periodEnds.toDateString()}.`;
+}
+
+/** Ops: end the current plan now (also removes a permanent plan). The shop drops to an ended plan until it buys one. */
+export async function endPlan(shop: string) {
+  await db.$transaction([
+    db.shopSettings.update({ where: { shop }, data: { planOverride: null } }),
+    db.billingPlan.updateMany({ where: { shop }, data: { periodEnds: new Date(), status: "ENDED" } }),
+  ]);
+}
+
+/** Ops: a payment made outside Shopify (bank transfer, cash): counted as revenue and starts the plan. */
+export async function recordManualPayment(shop: string, plan: PlanName, amount: number, days: number, reference: string) {
+  const now = new Date();
+  const periodEnds = new Date(now.getTime() + days * DAY);
+  await db.$transaction([
+    db.planPurchase.create({ data: { id: `manual:${now.getTime()}:${Math.random().toString(36).slice(2, 8)}`, shop, plan, amount, test: false } }),
+    db.shopSettings.update({ where: { shop }, data: { planOverride: null } }),
+    db.billingPlan.upsert({
+      where: { shop },
+      create: { shop, planName: plan, purchasedAt: now, periodEnds, status: "MANUAL" },
+      update: { planName: plan, purchasedAt: now, periodEnds, status: "MANUAL" },
+    }),
+  ]);
+  return `${plan} plan paid manually ($${amount}${reference ? `, ref ${reference}` : ""}), until ${periodEnds.toDateString()}.`;
+}
+
+/** Ops: extra messages for the current period only. */
+export async function addBonusMessages(shop: string, n: number) {
+  const p = await planStatus(shop);
+  const s = await db.shopSettings.findUnique({ where: { shop }, select: { bonusMessages: true, bonusPeriodStart: true } });
+  const same = s?.bonusPeriodStart?.getTime() === p.periodStart.getTime();
+  const total = (same ? s!.bonusMessages : 0) + n;
+  await db.shopSettings.update({ where: { shop }, data: { bonusMessages: Math.max(0, total), bonusPeriodStart: p.periodStart } });
+  return Math.max(0, total);
 }

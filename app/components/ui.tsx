@@ -1,6 +1,7 @@
 // React versions of the building blocks in MFS-Design.html (classes come from app/styles/mfs.css).
 import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
+import { NavLink } from "react-router";
 
 const P = {
   home: '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
@@ -134,3 +135,14 @@ export function When({ at, date }: { at: string | number | Date; date?: boolean 
 
 /** Numbers with thousands separators that look the same on the server and in every browser. */
 export const num = (n: number) => n.toLocaleString("en-US");
+
+/** Tabs on an Ops shop: Overview, Plan & billing, Settings. Billing-only staff see only Plan & billing. */
+export function ShopTabs({ shop, role }: { shop: string; role?: string | null }) {
+  const base = `/ops/shops/${encodeURIComponent(shop)}`;
+  const tabs: [string, string][] = role === "billing" ? [[`${base}/billing`, "Plan & billing"]] : [[base, "Overview"], [`${base}/billing`, "Plan & billing"], [`${base}/settings`, "Settings"]];
+  return (
+    <nav className="tabs" aria-label="Shop sections">
+      {tabs.map(([to, label]) => <NavLink key={to} to={to} end className={({ isActive }) => (isActive ? "on" : "")}>{label}</NavLink>)}
+    </nav>
+  );
+}

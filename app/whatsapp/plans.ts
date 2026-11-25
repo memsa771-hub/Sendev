@@ -39,6 +39,12 @@ export const INCLUDED_EVERYWHERE = [
   "AI Command: 100 free questions, then your own AI key (Claude, OpenAI or Gemini)",
 ];
 
+/** Everything a plan gives; Ops can change the catalog (pricing.server.ts), these are the defaults. */
+export type PlanSpec = { price: number; days: number; messages: number | null; seats: number | null; support: string; features: Feature[] };
+export type Catalog = Record<PlanName, PlanSpec>;
+export const FEATURES = Object.keys(FEATURE_LABEL) as Feature[];
+export const DEFAULT_CATALOG: Catalog = Object.fromEntries(PLANS.map((p) => [p, { ...PLAN_INFO[p], features: PLAN_FEATURES[p] }])) as Catalog;
+
 export const minimumPlan = (f: Feature): PlanName => PLANS.find((p) => PLAN_FEATURES[p].includes(f)) ?? "Business";
 
 export const durationLabel = (days: number) => (days >= 90 ? `${Math.round(days / 30)} months` : `${days} days`);

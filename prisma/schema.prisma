@@ -81,6 +81,17 @@ model ShopSettings {
   planOverride     String? // ops console; beats Shopify billing
   opsTags          String  @default("[]")
   opsNotes         String?
+  // Commercial overrides set from the Ops console (null = the plan's own value)
+  msgLimitOverride Int?      // messages per period; -1 = unlimited
+  bonusMessages    Int       @default(0) // extra messages for one period
+  bonusPeriodStart DateTime? // the period the bonus belongs to
+  seatsOverride    Int?      // inbox seats; -1 = unlimited
+  featureGrants    String    @default("[]") // paid features switched on outside the plan
+  discountPct      Int?      // % off every plan for this shop
+  discountUntil    DateTime?
+  discountNote     String?
+  aiFreeQuestions  Int?      // free AI Command questions (default 100)
+  coupon           String?   // coupon code the merchant applied on the Plan page
   cartStep3Hours   Int     @default(48)    // per-shop override (ops console)
   // Ops console kill switches: override the merchant's own toggles
   killConfirm      Boolean @default(false)
@@ -407,4 +418,47 @@ model InboxSeat {
   createdAt DateTime @default(now())
 
   @@id([shop, staff])
+}
+
+/// Coupon codes merchants enter on the Plan page (managed in Ops > Plans & pricing).
+model Coupon {
+  code      String    @id // upper case
+  percent   Int
+  plans     String    @default("[]") // JSON plan names; empty = every paid plan
+  maxUses   Int?
+  uses      Int       @default(0)
+  expiresAt DateTime?
+  active    Boolean   @default(true)
+  note      String?
+  createdBy String
+  createdAt DateTime  @default(now())
+}
+
+/// The price a merchant was offered when they started a Shopify purchase (so revenue records what they really paid).
+model PlanQuote {
+  id        String   @id @default(cuid())
+  shop      String
+  plan      String
+  basePrice Float
+  amount    Float
+  source    String?  // shop | sale | coupon
+  coupon    String?
+  createdAt DateTime @default(now())
+
+  @@index([shop, plan, createdAt])
+}
+
+/// Billing history: purchases, Ops plan changes, limits, discounts, manual payments.
+model BillingEvent {
+  id        String   @id @default(cuid())
+  shop      String
+  type      String   // purchase | manual_payment | plan_grant | plan_override | plan_end | plan_extend | limit | bonus | seats | features | discount | ai_limit | coupon
+  plan      String?
+  amount    Float?
+  detail    String?
+  actor     String   // merchant | ops user name
+  createdAt DateTime @default(now())
+
+  @@index([shop, createdAt])
+  @@index([createdAt])
 }

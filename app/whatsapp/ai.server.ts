@@ -7,7 +7,8 @@ import { byMessageType, campaignPerformance, cartRecovery, codOutcomes, optIns, 
 import { AiError, PROVIDERS, isProvider, platformKey, runAgent, type Provider, type ToolDef } from "./aiProviders.server";
 import { getConnection } from "./config.server";
 import { decrypt } from "./crypto.server";
-import { FEATURE_LABEL, INCLUDED_EVERYWHERE, PLANS, PLAN_FEATURES, PLAN_INFO } from "./plans";
+import { FEATURE_LABEL, INCLUDED_EVERYWHERE, PLANS } from "./plans";
+import { getPlanCatalog, type Catalog } from "./pricing.server";
 import { planStatus } from "./plans.server";
 import { getSettings } from "./settings.server";
 import { cartHours } from "./logic";
@@ -20,12 +21,20 @@ const HOURLY_LIMIT = 30;
 
 type Admin = { graphql: (q: string, o?: { variables: Record<string, unknown> }) => Promise<Response> };
 
-const planLines = PLANS.map((p) => {
-  const i = PLAN_INFO[p];
+/** Plan lines for the guide, from the catalog Ops can edit. */
+const planText = (cat: Catalog) => PLANS.map((p) => {
+  const i = cat[p];
   const length = p === "Free" ? `${i.days} days from install` : `${i.days >= 90 ? `${Math.round(i.days / 30)} months` : `${i.days} days`}`;
-  const extra = PLAN_FEATURES[p].map((f) => FEATURE_LABEL[f]).join("; ") || "the basics only";
-  return `- ${p}: $${i.price} one-time, lasts ${length}, ${i.messages === null ? "unlimited" : i.messages.toLocaleString()} messages, ${i.seats === null ? "unlimited" : i.seats} inbox seat(s). Adds: ${extra}.`;
+  const extra = i.features.map((f) => FEATURE_LABEL[f]).join("; ") || "the basics only";
+  return `- ${p}: $${i.price} one-time, lasts ${length}, ${i.messages === null ? "unlimited" : i.messages.toLocaleString("en-US")} messages, ${i.seats === null ? "unlimited" : i.seats} inbox seat(s). Adds: ${extra}.`;
 }).join("\n");
+const PLAN_SLOT = "{{PLAN_LINES}}";
+const systemPrompt = async () => CONSTITUTION.replace(PLAN_SLOT, planText(await getPlanCatalog()));
+
+/** Free AI Command questions for a shop: FREE_QUESTIONS unless Ops set its own number. */
+export async function freeQuestions(shop: string) {
+  return (await db.shopSettings.findUnique({ where: { shop }, select: { aiFreeQuestions: true } }))?.aiFreeQuestions ?? FREE_QUESTIONS;
+}
 
 /** What the app is and where everything lives, so AI Command can answer how-to questions. */
 const APP_GUIDE = `ABOUT THIS APP (Sendev: Smart WA Automation, a Shopify app)
@@ -50,7 +59,7 @@ HOW THINGS WORK:
 - Customers who message the store get a menu (Start a return, Change address, Order again); sending MENU starts over; STOP unsubscribes them from marketing.
 - Messages only send once their template is approved by Meta. Meta bills conversation fees to the store's WhatsApp account, separately from the app's plan.
 - Plans are one-time Shopify charges that last a fixed time and do not renew automatically:
-${planLines}
+${PLAN_SLOT}
   Every plan includes: ${INCLUDED_EVERYWHERE.join("; ")}.
 - AI Command: every store gets ${FREE_QUESTIONS} free questions in total. After that, add your own API key (Claude, OpenAI or Gemini) on the AI Command page for unlimited use; your AI company bills you directly.`;
 
@@ -180,7 +189,8 @@ export async function ask(shop: string, question: string, admin: Admin | null): 
   const w = await wallet(shop);
   const k = await keyFor(shop);
   if (!k) return { ok: false, needKey: true, error: "AI Command isn't set up yet. Add your own API key (Claude, OpenAI or Gemini) to start." };
-  if (!k.own && w.used >= FREE_QUESTIONS) return { ok: false, needKey: true, error: `You've used all ${FREE_QUESTIONS} free questions. Add your own API key (Claude, OpenAI or Gemini) to keep using AI Command.` };
+  const limit = await freeQuestions(shop);
+  if (!k.own && w.used >= limit) return { ok: false, needKey: true, error: `You've used all ${limit} free questions. Add your own API key (Claude, OpenAI or Gemini) to keep using AI Command.` };
   if (!k.own) {
     const recent = await db.aiLog.count({ where: { shop, fundedBy: "platform_credit", createdAt: { gte: new Date(Date.now() - 3_600_000) } } });
     if (recent >= HOURLY_LIMIT) return { ok: false, error: "Too many questions this hour. Please try again shortly." };
@@ -188,7 +198,7 @@ export async function ask(shop: string, question: string, admin: Admin | null): 
 
   try {
     const { answer, citations, tokens } = await runAgent({
-      provider: k.provider, key: k.key, system: CONSTITUTION, tools: TOOLS, prompt: question, maxRounds: MAX_ROUNDS,
+      provider: k.provider, key: k.key, system: await systemPrompt(), tools: TOOLS, prompt: question, maxRounds: MAX_ROUNDS,
       runTool: (name, input) => runTool(shop, admin, name, input), cite,
     });
     const fundedBy = k.own ? "byok" : "platform_credit";
@@ -208,7 +218,7 @@ export async function writeDigest(shop: string, admin: Admin | null) {
   const k = await keyFor(shop);
   if (!k) return null;
   const { answer } = await runAgent({
-    provider: k.provider, key: k.key, system: CONSTITUTION, tools: TOOLS, maxRounds: MAX_ROUNDS, cite,
+    provider: k.provider, key: k.key, system: await systemPrompt(), tools: TOOLS, maxRounds: MAX_ROUNDS, cite,
     prompt: "Using the last 7 days compared with the 7 days before, write a three-part digest on one line each: what changed, what to watch, one suggested action. Plain text, under 60 words in total.",
     runTool: (name, input) => runTool(shop, admin, name, input),
   });

@@ -4,7 +4,7 @@ import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { hasFeature } from "../whatsapp/plans.server";
-import { FREE_QUESTIONS, ask, wallet } from "../whatsapp/ai.server";
+import { ask, freeQuestions, wallet } from "../whatsapp/ai.server";
 import { PROVIDERS, PROVIDER_ORDER, isProvider, platformKey, validateKey } from "../whatsapp/aiProviders.server";
 import { detectProvider } from "../whatsapp/aiKeys";
 import { encrypt } from "../whatsapp/crypto.server";
@@ -29,7 +29,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   return {
     locked: false as const,
     used: w.used,
-    limit: FREE_QUESTIONS,
+    limit: await freeQuestions(session.shop),
     ownKey: w.apiKeyEnc && isProvider(w.provider) ? PROVIDERS[w.provider].label : null,
     freeAvailable: Boolean(free),
     providers: PROVIDER_ORDER.map((p) => ({ id: p, label: PROVIDERS[p].label, hint: PROVIDERS[p].keyHint })),

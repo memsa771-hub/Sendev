@@ -1,8 +1,7 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { useLoaderData, useNavigate } from "react-router";
 import { authenticate } from "../shopify.server";
-import { planOf } from "../whatsapp/plans.server";
-import { PLAN_FEATURES } from "../whatsapp/plans";
+import { hasFeature } from "../whatsapp/plans.server";
 import { byMessageType, campaignPerformance, cartRecovery, codOutcomes, optIns, topCities, whatsappFunnel } from "../whatsapp/analytics.server";
 import { storeReports } from "../whatsapp/storeReports.server";
 import { Empty as AdminEmpty, openAdmin, useT } from "../components/admin";
@@ -13,7 +12,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const shop = session.shop;
   const tab = new URL(request.url).searchParams.get("tab") ?? "whatsapp";
   const days = [7, 30, 60].includes(Number(new URL(request.url).searchParams.get("days"))) ? Number(new URL(request.url).searchParams.get("days")) : 30;
-  if (!PLAN_FEATURES[await planOf(shop)].includes("analytics")) return { locked: true as const };
+  if (!(await hasFeature(shop, "analytics"))) return { locked: true as const };
   const [funnel, previous, cod, cart, opt, campaigns, cities, types, prevTypes] = await Promise.all([
     whatsappFunnel(shop, days), whatsappFunnel(shop, days, days), codOutcomes(shop, days), cartRecovery(shop, days), optIns(shop, days), campaignPerformance(shop, days), topCities(shop, days),
     byMessageType(shop, days), byMessageType(shop, days, days),

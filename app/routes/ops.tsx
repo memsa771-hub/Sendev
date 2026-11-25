@@ -24,7 +24,10 @@ const Icon = ({ d }: { d: string }) => (
 
 const NAV: { group: string; items: { to: string; label: string; icon: string; billing?: boolean; end?: boolean }[] }[] = [
   { group: "Overview", items: [{ to: "/ops", label: "Shops & health", icon: "M3 12h4l3 8 4-16 3 8h4", end: true }] },
-  { group: "Money", items: [{ to: "/ops/billing", label: "Billing", icon: "M2 7h20v10H2zM2 11h20", billing: true }] },
+  { group: "Money", items: [
+    { to: "/ops/billing", label: "Billing", icon: "M2 7h20v10H2zM2 11h20", billing: true },
+    { to: "/ops/plans", label: "Plans & pricing", icon: "M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8zM7.5 7.5h.01", billing: true },
+  ] },
   { group: "Messaging", items: [{ to: "/ops/templates", label: "Template review", icon: "M4 4h16v12H7l-3 4z" }] },
   {
     group: "Settings",
@@ -62,7 +65,7 @@ export default function Ops() {
               <div key={g.group}>
                 <div className="nav-group">{g.group}</div>
                 {items.map((i) => (
-                  <NavLink key={i.to} to={i.to} end={i.end} className={({ isActive }) => `nav${isActive || (i.to === "/ops" && pathname.startsWith("/ops/shops")) ? " on" : ""}`}>
+                  <NavLink key={i.to} to={i.to} end={i.end} className={({ isActive }) => `nav${isActive || (i.to === (role === "billing" ? "/ops/billing" : "/ops") && pathname.startsWith("/ops/shops")) ? " on" : ""}`}>
                     <Icon d={i.icon} />{i.label}
                   </NavLink>
                 ))}

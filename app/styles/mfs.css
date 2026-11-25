@@ -279,3 +279,6 @@ p{margin:0;text-wrap:pretty}
 .scheme-blue{--brand:#2557B8;--brand-ink:#1B438F;--brand-soft:#EAF0FB}
 .scheme-amber{--brand:#A85A12;--brand-ink:#83450B;--brand-soft:#FBF0E2}
 .scheme-hc{--brand:#0A5440;--brand-ink:#063A2C;--brand-soft:#E2EFEA}
+.tabs a{display:inline-block;padding:10px 12px;font-weight:500;color:var(--ink-3);text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap;font-size:13.5px}
+.tabs a:hover{color:var(--ink)}
+.tabs a.on{color:var(--ink);border-color:var(--ink)}
