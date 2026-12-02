@@ -3,14 +3,14 @@
 // and subscribe to the "messages" and "message_template_status_update" fields.
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import db from "../db.server";
-import { META_APP_SECRET, WEBHOOK_VERIFY_TOKEN, getConnection } from "../whatsapp/config.server";
-import { getSettings } from "../whatsapp/settings.server";
-import { cancelOrder, paymentLink, suggestedProducts, tagOrder } from "../whatsapp/shopifyOrders.server";
-import { parseButtonPayload, verifyMetaSignature, type ReplyAction } from "../whatsapp/logic";
-import { handleCustomerMessage, type Inbound } from "../whatsapp/selfService.server";
-import { recordInbound, sendChat } from "../whatsapp/inbox.server";
-import { onTemplateStatus } from "../whatsapp/templateVersions.server";
-import { logJob } from "../whatsapp/platform.server";
+import { META_APP_SECRET, WEBHOOK_VERIFY_TOKEN, getConnection } from "../lib/whatsapp/config.server";
+import { getSettings } from "../lib/core/settings.server";
+import { cancelOrder, paymentLink, suggestedProducts, tagOrder } from "../lib/shopify/shopifyOrders.server";
+import { parseButtonPayload, verifyMetaSignature, type ReplyAction } from "../lib/core/logic";
+import { handleCustomerMessage, type Inbound } from "../lib/whatsapp/selfService.server";
+import { recordInbound, sendChat } from "../lib/whatsapp/inbox.server";
+import { onTemplateStatus } from "../lib/whatsapp/appTemplates.server";
+import { logJob } from "../lib/core/platform.server";
 
 // GET: Meta's one-time subscription check.
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -29,20 +29,20 @@ const STATUS_RANK: Record<string, number> = { sent: 1, delivered: 2, read: 3 };
 
 const REPLY: Record<ReplyAction, { tag: string; text: (order: string) => string }> = {
   confirm: {
-    tag: "WA-Confirmed",
+    tag: "Confirmed",
     text: (o) => `Thank you! Your order ${o} is confirmed. We will message you when it ships.`,
   },
   cancel: {
-    tag: "WA-Cancel-Requested",
+    tag: "Cancelled",
     text: (o) => `We have received your request to cancel order ${o}. The store will process it shortly.`,
   },
   change: {
-    tag: "WA-Change-Requested",
+    tag: "Agent needed",
     text: (o) =>
-      `No problem. Please reply here with what you would like to change for order ${o} (for example address, size or phone number). Our team will get back to you.`,
+      `Thanks! Our team will message you here shortly about order ${o}.`,
   },
-  good: { tag: "WA-Review-Good", text: () => "Thank you, we're so glad you liked it!" },
-  bad: { tag: "WA-Review-Bad", text: () => "We're sorry to hear that. Please tell us what went wrong and our team will help." },
+  good: { tag: "Happy", text: () => "Thank you, we're so glad you liked it!" },
+  bad: { tag: "Unhappy", text: () => "We're sorry to hear that. Please tell us what went wrong and our team will help." },
 };
 
 type Value = {
@@ -72,16 +72,20 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   for (const entry of body.entry ?? []) {
     for (const change of entry.changes ?? []) {
       const value: Value = change.value ?? {};
+      // A failure in one item must not 500 the whole batch, or Meta redelivers everything.
+      const logFail = (what: string) => (e: unknown) => {
+        console.error(`[whatsapp] ${what}`, e);
+        logJob("meta_webhook", false, String((e as Error)?.message ?? e));
+      };
       if (change.field === "message_template_status_update" && value.message_template_name && value.event) {
-        await onTemplateStatus(value.message_template_name, value.message_template_language ?? "en", value.event, value.reason);
+        // entry.id is the WhatsApp Business Account the template belongs to.
+        await onTemplateStatus(String(entry.id ?? ""), value.message_template_name, value.message_template_language ?? "en", value.event, value.reason)
+          .catch(logFail("template status"));
         continue;
       }
-      for (const s of value.statuses ?? []) await handleStatus(s);
+      for (const s of value.statuses ?? []) await handleStatus(s).catch(logFail("status"));
       for (const m of value.messages ?? []) {
-        await handleInbound(m, value.metadata?.phone_number_id).catch((e) => {
-          console.error("[whatsapp] reply", e);
-          logJob("meta_webhook", false, String((e as Error)?.message ?? e));
-        });
+        await handleInbound(m, value.metadata?.phone_number_id).catch(logFail("reply"));
       }
     }
   }
@@ -115,22 +119,24 @@ async function handleStatus(s: NonNullable<Value["statuses"]>[number]) {
 async function handleInbound(m: NonNullable<Value["messages"]>[number], phoneNumberId?: string) {
   if (m.type !== "button" || !m.button?.payload) return handleCustomerMessage(m, phoneNumberId); // text, menu buttons, STOP
 
-  // Tap on a template quick-reply button (COD Yes / No / Change).
+  // Tap on a template quick-reply button (COD Confirm / Cancel / Talk to agent).
   const parsed = parseButtonPayload(m.button.payload);
   if (!parsed) return;
   const msg = await db.message.findUnique({ where: { id: parsed.messageId } });
   if (!msg || msg.toPhone !== m.from) return; // unknown, or not theirs
   await recordInbound(msg.shop, m.from, m.button.text ?? parsed.action, m.id);
-  if (msg.reply) return; // already answered
 
-  await db.message.update({ where: { id: msg.id }, data: { reply: parsed.action, repliedAt: new Date() } });
+  // Claim the answer atomically: a second tap (or a redelivered webhook) must not tag, cancel or reply again.
+  const claimed = await db.message.updateMany({ where: { id: msg.id, reply: null }, data: { reply: parsed.action, repliedAt: new Date() } });
+  if (claimed.count !== 1) return; // already answered
   const r = REPLY[parsed.action];
 
   const settings = await getSettings(msg.shop);
-  const cancels = parsed.action === "cancel" && settings.cancelOnNo;
+  let cancels = parsed.action === "cancel" && settings.cancelOnNo;
   if (msg.orderId) {
     await tagOrder(msg.shop, msg.orderId, [r.tag]);
-    if (cancels) await cancelOrder(msg.shop, msg.orderId, "Customer cancelled via WhatsApp");
+    // Shopify refuses to cancel some orders (e.g. already paid or fulfilled); then don't say it was cancelled.
+    if (cancels) cancels = (await cancelOrder(msg.shop, msg.orderId, "Customer cancelled via WhatsApp")).ok;
   }
   if (parsed.action === "change" || parsed.action === "bad") {
     // Their next message is for the team (inbox), so hold back the self-service menu for a while.

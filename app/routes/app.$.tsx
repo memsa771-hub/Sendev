@@ -2,6 +2,7 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import { useT } from "../components/admin";
+import { Section } from "../components/mfs";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   await authenticate.admin(request);
@@ -12,7 +13,7 @@ export default function NotFound() {
   const t = useT();
   return (
     <s-page heading="Page not found">
-      <s-section>
+      <Section>
         <s-stack gap="base">
           <s-paragraph>This page doesn&apos;t exist or was moved.</s-paragraph>
           <s-stack direction="inline" gap="small">
@@ -20,7 +21,7 @@ export default function NotFound() {
             <s-button href="/app/settings">{t("Settings")}</s-button>
           </s-stack>
         </s-stack>
-      </s-section>
+      </Section>
     </s-page>
   );
 }

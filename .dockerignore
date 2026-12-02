@@ -1,3 +1,18 @@
 .cache
 build
 node_modules
+.git
+.shopify
+.react-router
+extensions/*/dist
+
+# Secrets and local data never go into the image
+.env
+.env.*
+!.env.example
+prisma/*.sqlite
+prisma/*.sqlite-*
+*.log
+backups
+deploy/*.env
+docs

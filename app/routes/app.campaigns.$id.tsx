@@ -3,22 +3,24 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData, useRevalidator } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { campaignStats } from "../whatsapp/campaigns.server";
-import { CampaignStatus, Empty, MessageStatus, useToast } from "../components/admin";
-import { getShopTimezone } from "../whatsapp/shop.server";
-import { formatWhen } from "../whatsapp/time";
+import { campaignStats } from "../lib/jobs/campaigns.server";
+import { CampaignStatus, MessageStatus, useToast } from "../components/admin";
+import { Empty, Kpi, Kpis, Mfs, PageHead, Section } from "../components/mfs";
+import { getShopTimezone } from "../lib/shopify/shop.server";
+import { formatWhen } from "../lib/core/time";
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
   const c = await db.campaign.findFirst({ where: { id: params.id, shop: session.shop } });
   if (!c) throw new Response("Campaign not found", { status: 404 });
-  const [stats, recipients] = await Promise.all([
+  const [stats, recipients, tpl] = await Promise.all([
     campaignStats(session.shop, [c.id]),
     db.message.findMany({ where: { shop: session.shop, campaignId: c.id }, orderBy: { createdAt: "asc" }, take: 100 }),
+    c.libraryTemplateId ? db.libraryTemplate.findUnique({ where: { id: c.libraryTemplateId }, select: { title: true } }) : null,
   ]);
   return {
     created: new URL(request.url).searchParams.has("created"),
-    c: { id: c.id, revenue: c.revenue, name: c.name, segment: c.segmentName, template: c.templateName, language: c.language, status: c.status, sendAt: c.sendAt.toISOString(), when: formatWhen(c.sendAt, await getShopTimezone(session.shop, admin)), recipients: c.recipients, error: c.error },
+    c: { id: c.id, revenue: c.revenue, name: c.name, segment: c.segmentName, template: tpl?.title ?? c.templateName, status: c.status, sendAt: c.sendAt.toISOString(), when: formatWhen(c.sendAt, await getShopTimezone(session.shop, admin)), recipients: c.recipients, error: c.error },
     stats: stats(c.id),
     rows: recipients.map((m) => ({ id: m.id, name: m.customerName ?? "Customer", phone: m.toPhone, status: m.status, error: m.lastError })),
   };
@@ -52,14 +54,9 @@ export default function CampaignDetail() {
   }, [c.status, stats.queued, revalidate]);
 
   const total = c.recipients || stats.sent + stats.failed + stats.queued;
-  const kpi = (label: string, value: string, detail: string) => (
-    <s-box padding="base" background="base" borderRadius="base" border="base">
-      <s-stack gap="small-200"><s-text color="subdued">{label}</s-text><s-heading>{value}</s-heading><s-text color="subdued">{detail}</s-text></s-stack>
-    </s-box>
-  );
-
   return (
     <s-page heading={c.name}>
+      <PageHead icon="megaphone" title={c.name} sub={"Campaign results and recipients"} back="/app/campaigns" />
       <s-link slot="breadcrumb-actions" href="/app/campaigns">Campaigns</s-link>
       {c.status === "scheduled" && (
         <s-button slot="secondary-actions" tone="critical" commandFor="cancel-modal" command="--show">Cancel campaign</s-button>
@@ -67,28 +64,25 @@ export default function CampaignDetail() {
 
       {c.error && <s-banner tone={c.status === "failed" ? "critical" : "warning"}>{c.error}</s-banner>}
 
-      <s-section>
+      <Section>
         <s-stack direction="inline" gap="base" alignItems="center">
           <CampaignStatus status={c.status} when={c.when} />
-          <s-text color="subdued">{`${c.segment} · ${c.template} (${c.language})`}</s-text>
+          <s-text color="subdued">{`${c.segment} · ${c.template}`}</s-text>
         </s-stack>
-      </s-section>
+      </Section>
 
       {c.status !== "scheduled" && c.status !== "cancelled" && (
-        <s-section heading="Results">
-          <s-query-container>
-            <s-grid gridTemplateColumns="@container (inline-size > 640px) 1fr 1fr 1fr 1fr, 1fr 1fr" gap="base">
-              {kpi("Recipients", total.toLocaleString(), "opted-in customers in the segment")}
-              {kpi("Delivered", pct(stats.delivered, stats.sent), `${stats.delivered.toLocaleString()} messages`)}
-              {kpi("Read", pct(stats.read, stats.sent), `${stats.read.toLocaleString()} messages`)}
-              {kpi("Failed", stats.failed.toLocaleString(), stats.queued ? `${stats.queued} still sending` : "not delivered")}
-              {kpi("Revenue", c.revenue.toLocaleString(), "orders within 7 days")}
-            </s-grid>
-          </s-query-container>
-        </s-section>
+        <Mfs>
+          <Kpis>
+            <Kpi hero label="Revenue" value={c.revenue.toLocaleString()} detail="orders within 7 days" />
+            <Kpi label="Recipients" value={total.toLocaleString()} detail="customers in the segment who signed up for offers" />
+            <Kpi label="Delivered" value={pct(stats.delivered, stats.sent)} detail={`${stats.delivered.toLocaleString()} messages · ${pct(stats.read, stats.sent)} read`} />
+            <Kpi label="Failed" value={stats.failed.toLocaleString()} detail={stats.queued ? `${stats.queued} still sending` : "not delivered"} />
+          </Kpis>
+        </Mfs>
       )}
 
-      <s-section heading="Recipients" padding="none">
+      <Section heading="Recipients" sub="Up to the first 100 customers messaged" flush>
         {rows.length ? (
           <s-table>
             <s-table-header-row>
@@ -107,13 +101,13 @@ export default function CampaignDetail() {
             </s-table-body>
           </s-table>
         ) : (
-          <Empty heading={c.status === "scheduled" ? "Not sent yet" : "No recipients"}>
+          <Empty title={c.status === "scheduled" ? "Not sent yet" : "No recipients"}>
             {c.status === "scheduled"
-              ? "Recipients are picked from the segment when the campaign starts, so customers who opt in before then are included."
+              ? "Recipients are picked from the segment when the campaign starts, so customers who sign up for offers before then are included."
               : "No customer in this segment had WhatsApp marketing consent."}
           </Empty>
         )}
-      </s-section>
+      </Section>
 
       <s-modal id="cancel-modal" heading="Cancel this campaign?">
         <s-paragraph>The campaign won&apos;t be sent. You can create it again at any time.</s-paragraph>

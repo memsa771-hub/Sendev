@@ -1,11 +1,11 @@
 import type { ActionFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { enqueue, processQueue, PRIORITY } from "../whatsapp/queue.server";
-import { getShopName } from "../whatsapp/shop.server";
-import { fulfilledRuleOrder, runRules } from "../whatsapp/automation.server";
-import { getSettings } from "../whatsapp/settings.server";
-import { hasFeature } from "../whatsapp/plans.server";
+import { enqueue, processQueue, PRIORITY } from "../lib/whatsapp/queue.server";
+import { getShopName } from "../lib/shopify/shop.server";
+import { fulfilledRuleOrder, runRules } from "../lib/jobs/automation.server";
+import { getSettings } from "../lib/core/settings.server";
+import { hasFeature } from "../lib/billing/plans.server";
 
 // Shipping update when the merchant fulfils an order. No courier or tracking details are sent.
 type FulfillmentPayload = { order_id: number };
@@ -31,7 +31,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     toPhone: confirmation.toPhone,
     customerName: confirmation.customerName ?? "there",
     params: [confirmation.customerName ?? "there", confirmation.orderName ?? "", storeName],
-    locale: confirmation.locale,
     city: confirmation.city,
     dependsOnId: confirmation.id, // never overtake the confirmation
   });

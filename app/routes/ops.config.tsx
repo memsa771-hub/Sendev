@@ -1,7 +1,7 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
 import { audit, requireOps } from "../ops.server";
-import { getCatalog, getConfig, setConfig, type CatalogKey } from "../whatsapp/platform.server";
+import { getCatalog, getConfig, setConfig, type CatalogKey } from "../lib/core/platform.server";
 import { PageHead } from "../components/ui";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {

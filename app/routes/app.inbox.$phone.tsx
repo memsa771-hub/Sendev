@@ -3,15 +3,18 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData, useRevalidator } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { WINDOW_MS, staffReply } from "../whatsapp/inbox.server";
-import { fill, openAdmin, useToast, val } from "../components/admin";
-import { claimSeat } from "../whatsapp/plans.server";
-import { getConnection } from "../whatsapp/config.server";
-import { sendMessage } from "../whatsapp/cloudApi.server";
-import { buildTemplateMessage } from "../whatsapp/logic";
-import { getShopName } from "../whatsapp/shop.server";
-import { resolveTemplate } from "../whatsapp/templateVersions.server";
-import { TEMPLATES } from "../whatsapp/templates";
+import { WINDOW_MS, staffReply } from "../lib/whatsapp/inbox.server";
+import { fill, openAdmin, useToast } from "../components/admin";
+import { PageHead } from "../components/mfs";
+import { claimSeat, sendingBlocked } from "../lib/billing/plans.server";
+import { getSettings } from "../lib/core/settings.server";
+import { getConnection } from "../lib/whatsapp/config.server";
+import { sendMessage } from "../lib/whatsapp/cloudApi.server";
+import { buildTemplateMessage } from "../lib/core/logic";
+import { getShopName } from "../lib/shopify/shop.server";
+import { resolveTemplate } from "../lib/whatsapp/appTemplates.server";
+import { TEMPLATES } from "../lib/whatsapp/templates";
+import { When } from "../components/ui";
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const { session, sessionToken } = await authenticate.admin(request);
@@ -57,6 +60,11 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     const conn = await getConnection(shop);
     const m = await db.message.findFirst({ where: { shop, toPhone: phone }, orderBy: { createdAt: "desc" } });
     if (!conn) return { ok: false, message: "WhatsApp is not connected." };
+    // Only to customers this store already has a conversation or order message with, and within the plan.
+    if (!m && !(await db.chatMessage.findFirst({ where: { shop, phone } }))) return { ok: false, message: "No conversation with this number." };
+    if ((await getSettings(shop)).suspended) return { ok: false, message: "Messaging is paused for this store." };
+    const blocked = await sendingBlocked(shop);
+    if (blocked) return { ok: false, message: blocked };
     const storeName = await getShopName(shop, admin);
     const params_ = [m?.customerName ?? "there", storeName, m?.orderName ?? "your recent order"];
     try {
@@ -74,7 +82,6 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
   return staffReply(session.shop, String(params.phone).replace(/\D/g, ""), text.slice(0, 4096), author);
 };
 
-const time = (iso: string) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 export default function Conversation() {
   const d = useLoaderData<typeof loader>();
@@ -89,7 +96,7 @@ export default function Conversation() {
     const t = setInterval(revalidate, 10_000);
     return () => clearInterval(t);
   }, [revalidate]);
-  useEffect(() => end.current?.scrollIntoView({ block: "end" }), [d.thread.length]);
+  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [d.thread.length]);
   useEffect(() => {
     if (fetcher.state !== "idle" || !fetcher.data) return;
     if (fetcher.data.ok) {
@@ -104,56 +111,54 @@ export default function Conversation() {
 
   return (
     <s-page heading={d.name}>
-      <s-link slot="breadcrumb-actions" href="/app/inbox">Inbox</s-link>
-      {d.orderAdminId && (
-        <s-button slot="secondary-actions" onClick={openAdmin(`/orders/${d.orderAdminId}`)}>View order {d.order}</s-button>
-      )}
-
-      <s-section heading="Assignment">
-        <s-stack direction="inline" justifyContent="space-between" alignItems="center">
-          <s-text color="subdued">{d.assignedTo ? `Assigned to ${d.assignedTo === d.me ? "you" : d.assignedTo}` : "Not assigned"}</s-text>
-          <s-button onClick={() => fetcher.submit({ intent: d.assignedTo === d.me ? "unassign" : "assign" }, { method: "post", encType: "application/json" })}>
+      <PageHead icon="user" title={d.name} sub={<span className="mono">{`+${d.phone}`}</span>} back="/app/inbox"
+        actions={<>
+          {d.orderAdminId && <button type="button" className="ph-btn" onClick={openAdmin(`/orders/${d.orderAdminId}`)}>{`Order ${d.order}`}</button>}
+          <button type="button" className="ph-btn" onClick={() => fetcher.submit({ intent: d.assignedTo === d.me ? "unassign" : "assign" }, { method: "post", encType: "application/json" })}>
             {d.assignedTo === d.me ? "Unassign" : "Assign to me"}
-          </s-button>
-        </s-stack>
-      </s-section>
+          </button>
+        </>} />
+      <s-link slot="breadcrumb-actions" href="/app/inbox">Inbox</s-link>
 
-      <s-section heading="Conversation">
-        <s-text slot="accessory" color="subdued">+{d.phone}</s-text>
-        <s-box padding="base" background="subdued" borderRadius="base">
-          <div style={{ maxHeight: 520, overflowY: "auto" }}>
-          <s-stack gap="base">
+      <div className="mfs">
+        <section className="card wa-window">
+          <div className="wa-window-h">
+            <span className="small">{d.assignedTo ? `Assigned to ${d.assignedTo === d.me ? "you" : d.assignedTo}` : "Not assigned"}</span>
+            <span className="small">{d.open ? `Reply window open · about ${hoursLeft} h left` : "Reply window closed"}</span>
+          </div>
+          <div className="wa-thread" role="log" aria-label="Conversation">
             {d.thread.map((m) => (
-              <s-stack key={m.id} alignItems={m.dir === "out" ? "end" : "start"} gap="small-300">
-                <s-box padding="small-100 base" borderRadius="large" background={m.dir === "out" ? "strong" : "base"} border="base" maxInlineSize="80%">
-                  <s-paragraph dir="auto">{m.text}</s-paragraph>
-                </s-box>
-                <s-text color="subdued">{`${m.dir === "out" ? `${m.author ?? "Automatic"} · ` : ""}${time(m.at)}${m.dir === "out" && m.status ? ` · ${m.status}` : ""}`}</s-text>
-              </s-stack>
+              <div key={m.id} className={`cv-msg ${m.dir === "out" ? "out" : "in"}`}>
+                <p dir="auto">{m.text}</p>
+                <span className="wa-meta">
+                  {m.dir === "out" && <span className="wa-by">{m.author ?? "Automatic"}</span>}
+                  <When at={m.at} />
+                  {m.dir === "out" && m.status && <span className={`wa-st${m.status === "read" ? " read" : ""}`}>{m.status === "failed" ? "!" : m.status === "sent" ? "✓" : "✓✓"}</span>}
+                </span>
+              </div>
             ))}
             <div ref={end} />
-          </s-stack>
           </div>
-        </s-box>
-      </s-section>
-
-      <s-section heading="Reply">
-        {d.open ? (
-          <s-stack gap="base">
-            <s-text-area label="Message" labelAccessibilityVisibility="exclusive" rows={3} value={text} placeholder="Type a reply…"
-              details={`You can reply freely for about ${hoursLeft} more hour${hoursLeft === 1 ? "" : "s"}.`}
-              onInput={(e) => setText(val(e))} />
-            <s-stack direction="inline" justifyContent="end">
-              <s-button variant="primary" loading={sending} disabled={!text.trim()} onClick={send}>Send</s-button>
-            </s-stack>
-          </s-stack>
-        ) : (
-          <s-banner tone="info" heading="The 24-hour reply window is closed">
-            WhatsApp only allows approved templates once a customer hasn&apos;t written for 24 hours. Send the template to ask them to reply.
-            <s-button slot="secondary-actions" loading={sending} onClick={() => fetcher.submit({ intent: "template" }, { method: "post", encType: "application/json" })}>Send follow-up template</s-button>
-          </s-banner>
-        )}
-      </s-section>
+          {d.open ? (
+            <form className="wa-compose" onSubmit={(e) => { e.preventDefault(); send(); }}>
+              <textarea aria-label="Message" rows={1} value={text} placeholder="Type a message" dir="auto"
+                onChange={(e) => setText(e.currentTarget.value)}
+                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
+              <button type="submit" className="wa-send" disabled={sending || !text.trim()} aria-label="Send">
+                <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden><path fill="currentColor" d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z" /></svg>
+              </button>
+            </form>
+          ) : (
+            <div className="wa-closed">
+              <div>
+                <b>The 24-hour reply window is closed</b>
+                <span>WhatsApp only allows an approved template once a customer hasn&apos;t written for 24 hours. Send it to ask them to reply.</span>
+              </div>
+              <button type="button" className="btn primary" disabled={sending} onClick={() => fetcher.submit({ intent: "template" }, { method: "post", encType: "application/json" })}>Send follow-up template</button>
+            </div>
+          )}
+        </section>
+      </div>
     </s-page>
   );
 }

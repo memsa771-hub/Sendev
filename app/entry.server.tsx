@@ -5,7 +5,7 @@ import { createReadableStreamFromReadable } from "@react-router/node";
 import { type EntryContext } from "react-router";
 import { isbot } from "isbot";
 import { addDocumentResponseHeaders } from "./shopify.server";
-import { startWorker } from "./whatsapp/queue.server";
+import { startWorker } from "./lib/whatsapp/queue.server";
 
 // The local design preview (PREVIEW_UI=1) never sends anything or runs jobs.
 if (process.env.PREVIEW_UI !== "1") startWorker();

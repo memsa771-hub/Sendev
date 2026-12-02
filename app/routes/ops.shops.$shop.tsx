@@ -2,15 +2,17 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Link, redirect, useFetcher, useLoaderData } from "react-router";
 import db from "../db.server";
 import { audit, requireOps } from "../ops.server";
-import { flushQueue, resendMessages } from "../whatsapp/queue.server";
-import { redactShop } from "../whatsapp/redact.server";
+import { flushQueue, resendMessages } from "../lib/whatsapp/queue.server";
+import { redactShop } from "../lib/core/redact.server";
 import { Badge, PageHead, ShopTabs, Switch, When } from "../components/ui";
-import { extendPlan, planStatus } from "../whatsapp/plans.server";
-import { cartHours } from "../whatsapp/logic";
-import { getCatalog } from "../whatsapp/platform.server";
-import { freeQuestions } from "../whatsapp/ai.server";
-import { revokeKey, rotateKey } from "../whatsapp/apikeys.server";
-import { getSettings, updateSettings } from "../whatsapp/settings.server";
+import { extendPlan, planStatus } from "../lib/billing/plans.server";
+import { PLANS } from "../lib/billing/plans";
+import { cartHours } from "../lib/core/logic";
+import { getCatalog } from "../lib/core/platform.server";
+import { freeQuestions } from "../lib/ai/ai.server";
+import { revokeKey, rotateKey } from "../lib/core/apikeys.server";
+import { getSettings, updateSettings } from "../lib/core/settings.server";
+import { billingEvent } from "../lib/billing/pricing.server";
 
 const KILLS = [
   ["killConfirm", "Order confirmation & COD", "Includes shipping and delivered updates and COD reminders/auto-cancel"],
@@ -61,7 +63,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     exports: exports.map((x) => ({ id: x.id, kind: x.kind, at: x.createdAt.toISOString() })),
     hasOwnConnection: !!conn,
     installed: installed > 0,
-    s: s && { suspended: s.suspended, killConfirm: s.killConfirm, killCart: s.killCart, killCampaigns: s.killCampaigns, killAi: s.killAi, killSelfService: s.killSelfService, customCart: s.cartStep1Hours !== null || s.cartStep2Hours !== null || s.cartStep3Hours !== 48, retries: s.retries, retryWaitHours: s.retryWaitHours, cancelAfterHours: s.cancelAfterHours, language: s.language, updatedAt: s.updatedAt.toISOString() },
+    s: s && { suspended: s.suspended, killConfirm: s.killConfirm, killCart: s.killCart, killCampaigns: s.killCampaigns, killAi: s.killAi, killSelfService: s.killSelfService, customCart: s.cartStep1Hours !== null || s.cartStep2Hours !== null || s.cartStep3Hours !== null, retries: s.retries, retryWaitHours: s.retryWaitHours, cancelAfterHours: s.cancelAfterHours, updatedAt: s.updatedAt.toISOString() },
     connection: conn ? `Own number ${conn.displayName ?? conn.phoneNumberId}` : "Shared test number from .env",
     recent: recent.map((m) => ({ id: m.id, at: m.createdAt.toISOString(), order: m.orderName, template: m.templateName, status: m.status, error: m.lastError })),
     failed: failed.map((f) => ({ reason: f.lastError ?? "Unknown", count: f._count })),
@@ -90,9 +92,10 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
   }
   if (intent === "plan") {
     const v = String(form.get("plan") ?? "");
-    if (v && !["Free", "Basic", "Standard", "Business"].includes(v)) return { message: "Unknown plan" };
+    if (v && !(PLANS as string[]).includes(v)) return { message: "Unknown plan" };
     await updateSettings(shop, { planOverride: v || null }, { type: "admin", id: actor });
     await audit(actor, "plan_override", shop, v || "removed");
+    await billingEvent({ shop, type: "plan_override", plan: v || null, detail: v ? `Plan set to ${v} by support` : "Plan override removed", actor });
     return { message: v ? `Plan set to ${v}.` : "Plan override removed." };
   }
   if (intent === "key_rotate") {
@@ -146,7 +149,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     return { message: `Cart reminders for this shop: ${h.join(", ")} hours after abandonment.` };
   }
   if (intent === "cart_hours_reset") {
-    await updateSettings(shop, { cartStep1Hours: null, cartStep2Hours: null, cartStep3Hours: 48 }, { type: "admin", id: actor });
+    await updateSettings(shop, { cartStep1Hours: null, cartStep2Hours: null, cartStep3Hours: null }, { type: "admin", id: actor });
     await audit(actor, "cart_hours_override", shop, "back to platform defaults");
     return { message: "Cart reminders follow the platform defaults again." };
   }
@@ -192,7 +195,7 @@ export default function OpsShop() {
   return (
     <>
       <PageHead eyebrow={<Link className="link" to="/ops">← All shops</Link>} title={d.shop}
-        lede={`${d.installed ? "Installed" : "Uninstalled"} · ${d.connection}${d.s ? ` · language ${d.s.language}` : ""}`}
+        lede={`${d.installed ? "Installed" : "Uninstalled"} · ${d.connection}`}
         actions={d.s?.suspended ? <Badge k="no" dot>Suspended</Badge> : d.installed ? <Badge k="yes" dot>Active</Badge> : <Badge dot>Uninstalled</Badge>} />
       <ShopTabs shop={d.shop} role={d.role} />
       {f.data && <div className="toast-ok">{f.data.message}{"key" in f.data && <div className="mono small">{String(f.data.key)}</div>}</div>}

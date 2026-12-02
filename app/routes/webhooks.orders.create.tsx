@@ -1,13 +1,13 @@
 import type { ActionFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
-import { extractOrder, buttonPayload, type OrderPayload } from "../whatsapp/logic";
-import { tagOrder } from "../whatsapp/shopifyOrders.server";
-import { enqueue, logFailed, processQueue, PRIORITY } from "../whatsapp/queue.server";
-import { getShopName } from "../whatsapp/shop.server";
-import { getSettings } from "../whatsapp/settings.server";
-import { recordCheckoutOptIn } from "../whatsapp/consent.server";
-import { runRules } from "../whatsapp/automation.server";
-import { hasFeature } from "../whatsapp/plans.server";
+import { extractOrder, buttonPayload, type OrderPayload } from "../lib/core/logic";
+import { tagOrder } from "../lib/shopify/shopifyOrders.server";
+import { enqueue, logFailed, processQueue, PRIORITY } from "../lib/whatsapp/queue.server";
+import { getShopName } from "../lib/shopify/shop.server";
+import { getSettings } from "../lib/core/settings.server";
+import { recordCheckoutOptIn } from "../lib/whatsapp/consent.server";
+import { runRules } from "../lib/jobs/automation.server";
+import { hasFeature } from "../lib/billing/plans.server";
 import db from "../db.server";
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -22,13 +22,19 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const amount = Number((payload as { current_total_price?: string }).current_total_price ?? 0);
   if (order.phone) {
     const sent = await db.message.findFirst({ where: { shop, toPhone: order.phone, campaignId: { not: null }, status: { in: ["sent", "delivered", "read"] }, createdAt: { gte: new Date(Date.now() - 7 * 86_400_000) } }, orderBy: { createdAt: "desc" } });
-    if (sent?.campaignId) await db.campaign.update({ where: { id: sent.campaignId }, data: { revenue: { increment: amount } } });
+    if (sent?.campaignId) {
+      // Counted once per order: the marker row's primary key makes a redelivered webhook a no-op.
+      const counted = await db.campaignOrder
+        .create({ data: { shop, orderId: order.orderId, campaignId: sent.campaignId, amount } })
+        .then(() => true, () => false);
+      if (counted) await db.campaign.update({ where: { id: sent.campaignId }, data: { revenue: { increment: amount } } });
+    }
   }
   const automations = await hasFeature(shop, "automations");
   const vip = automations && settings.ruleVip && amount > settings.vipAmount;
   if (vip) {
     // Order and customer, so VIP customers can be found and targeted later (Customers, segments, campaigns).
-    await tagOrder(shop, order.orderId, ["VIP"]);
+    await tagOrder(shop, order.orderId, ["VIP"]).catch((e) => console.error("[vip] order tag", e));
     if (order.customerId) await tagOrder(shop, order.customerId, ["VIP"]).catch((e) => console.error("[vip] customer tag", e));
   }
   if (!settings.suspended && automations) {
@@ -69,7 +75,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     template,
     vip,
     riskCheck,
-    locale: order.locale,
     city: order.city,
     ...(cod
       ? { buttons: (id: string) => [buttonPayload("confirm", id), buttonPayload("cancel", id), buttonPayload("change", id)] }

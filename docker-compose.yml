@@ -1,0 +1,73 @@
+# Production: `docker compose up -d --build` on the server (values come from .env next to this file).
+# Local development only needs the database: `docker compose up -d db`.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: sendev
+      POSTGRES_USER: sendev
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-sendev}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # Reachable from this machine only (local dev, psql on the server); never from the internet.
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sendev -d sendev"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  app:
+    build: .
+    image: sendev-app
+    restart: unless-stopped
+    profiles: ["prod"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://sendev:${POSTGRES_PASSWORD:-sendev}@db:5432/sendev
+      SHOPIFY_APP_URL: https://${APP_HOST:-localhost}
+      NODE_ENV: production
+    depends_on:
+      db:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    profiles: ["prod"]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      APP_HOST: ${APP_HOST:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+
+  # Daily compressed database dump in ./backups, kept for 14 days.
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    profiles: ["prod"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD:-sendev}
+    volumes:
+      - ./backups:/backups
+    entrypoint: >
+      sh -c 'while true; do
+        pg_dump -h db -U sendev sendev | gzip > /backups/sendev-$$(date +%F).sql.gz &&
+        find /backups -name "sendev-*.sql.gz" -mtime +14 -delete;
+        sleep 86400; done'
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

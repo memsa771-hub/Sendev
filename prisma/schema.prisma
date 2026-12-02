@@ -9,8 +9,8 @@ generator client {
 // enough when changing adapters.
 // See https://www.prisma.io/docs/orm/reference/prisma-schema-reference#string for more information
 datasource db {
-  provider = "sqlite"
-  url      = "file:dev.sqlite"
+  provider = "postgresql"
+  url      = env("DATABASE_URL") // postgresql://user:password@host:5432/db (docker-compose.yml runs it)
 }
 
 model Session {
@@ -51,10 +51,11 @@ model ShopSettings {
   confirmEnabled   Boolean @default(true)  // send any confirmation at all
   codVerify        Boolean @default(true)  // COD orders get Yes/No buttons
   cancelOnNo       Boolean @default(true)  // "No, cancel" reply cancels the order in Shopify
-  cancelAfterHours Int     @default(24)    // no reply → tag WA-No-Reply + cancel; 0 = never
+  cancelAfterHours Int     @default(24)    // no reply → tag "No reply" + cancel; 0 = never
   retries          Int     @default(1)     // reminders before giving up
   retryWaitHours   Int     @default(6)
   scheme           String  @default("teal")
+  sharedOff        Boolean @default(false) // store disconnected the app's shared WhatsApp number
   setupDone        String  @default("[]")  // JSON array of finished setup step indexes
   setupDismissed   Boolean @default(false) // Home setup guide hidden by the merchant
   // Cart recovery: 3 reminder steps (1h, 24h, 48h); steps 2 and 3 carry a discount code
@@ -69,7 +70,6 @@ model ShopSettings {
   // Self-service menu sent when a customer messages the store
   ssReturns        Boolean @default(true)
   ssAddress        Boolean @default(false)
-  language         String  @default("en")  // template language sent to customers
   codOtpHighRisk   Boolean @default(false) // risky COD orders must enter a WhatsApp code
   payLinkOffer     Boolean @default(false) // offer a pay-now link after COD confirmation
   reviewEnabled    Boolean @default(true)
@@ -92,7 +92,7 @@ model ShopSettings {
   discountNote     String?
   aiFreeQuestions  Int?      // free AI Command questions (default 100)
   coupon           String?   // coupon code the merchant applied on the Plan page
-  cartStep3Hours   Int     @default(48)    // per-shop override (ops console)
+  cartStep3Hours   Int?    // empty = platform default, like steps 1 and 2
   // Ops console kill switches: override the merchant's own toggles
   killConfirm      Boolean @default(false)
   killCart         Boolean @default(false)
@@ -145,7 +145,6 @@ model Message {
   pricingType  String?   // regular | free_customer_service | free_entry_point
   campaignId   String?
   riskCheck    Boolean   @default(false) // decide OTP vs buttons just before sending
-  locale       String? // customer language from the order
   city         String?
 
   @@unique([shop, orderId, type])
@@ -184,7 +183,8 @@ model Campaign {
   segmentName  String
   templateName String
   language     String
-  hasName      Boolean  @default(false) // template's {{1}} = first name
+  libraryTemplateId String?
+  customValues String   @default("[]") // JSON, one per "custom" variable of the template
   sendAt       DateTime
   status       String   @default("scheduled") // scheduled | sending | sent | cancelled | failed
   recipients   Int      @default(0)
@@ -193,6 +193,18 @@ model Campaign {
   createdAt    DateTime @default(now())
 
   @@index([status, sendAt])
+}
+
+// One row per order counted towards a campaign, so a redelivered orders/create webhook can't add its revenue twice.
+model CampaignOrder {
+  shop       String
+  orderId    String
+  campaignId String
+  amount     Float
+  createdAt  DateTime @default(now())
+
+  @@id([shop, orderId])
+  @@index([campaignId])
 }
 
 // Per-customer chat state for the self-service menu.
@@ -211,23 +223,39 @@ model Chat {
 
 // Merchant-edited template wording. A new version is a new Meta template (key, key_v2, ...),
 // so the live version keeps sending until the edit is approved.
-model TemplateVersion {
+// Template library: made in the admin panel (Ops → Templates), submitted to Meta on every WhatsApp
+// account the app sends from; merchants pick approved ones in Campaigns and Automations.
+model LibraryTemplate {
   id        String   @id @default(cuid())
-  wabaId    String
-  shop      String?
-  key       String   // app template key, e.g. order_confirmation
-  language  String
-  version   Int
-  name      String   // Meta template name
-  body      String
-  buttons   String   @default("[]") // JSON quick-reply texts
-  status    String   @default("PENDING") // PENDING | APPROVED | REJECTED | PAUSED | DISABLED | FAILED
-  reason    String?
+  name      String   // Meta template name (lowercase, digits, underscores)
+  title     String   // what merchants see
+  category  String   // MARKETING | UTILITY
+  language  String   @default("en")
+  body      String   // with {{1}}, {{2}} ...
+  vars      String   @default("[]") // JSON [{ source, label }] per {{n}}: first_name | store_name | store_link | order_number | custom
+  example   String   @default("[]") // JSON sample values Meta needs, one per {{n}}
+  buttons   String   @default("[]") // JSON quick-reply texts (max 3)
+  footer    String?
+  active    Boolean  @default(true) // false = hidden from merchants
+  createdBy String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+  statuses  LibraryTemplateStatus[]
 
-  @@unique([wabaId, name, language])
-  @@index([wabaId, key, language])
+  @@unique([name, language])
+}
+
+// Meta's review result for a library template on one WhatsApp Business Account.
+model LibraryTemplateStatus {
+  templateId String
+  wabaId     String
+  status     String   @default("PENDING") // PENDING | APPROVED | REJECTED | PAUSED | DISABLED | FAILED
+  reason     String?
+  updatedAt  DateTime @updatedAt
+  template   LibraryTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  @@id([templateId, wabaId])
+  @@index([wabaId, status])
 }
 
 // Team inbox: free-form messages in both directions.
@@ -381,7 +409,8 @@ model AutomationRule {
   op        String?  // gt | lt | eq | contains
   value     String?
   action    String   // send | tag
-  template  String?  // "name|language"
+  libraryTemplateId String? // send actions: a template from the admin library
+  customValues String @default("[]") // JSON, one per "custom" variable of the template
   tag       String?
   delayHours Int     @default(0) // wait before sending (send actions only)
   active    Boolean  @default(true)

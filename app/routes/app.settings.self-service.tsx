@@ -2,17 +2,18 @@ import { useEffect, useState } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
-import { getSettings, updateSettings } from "../whatsapp/settings.server";
-import { getShopName } from "../whatsapp/shop.server";
-import { hasFeature } from "../whatsapp/plans.server";
-import { getConnection } from "../whatsapp/config.server";
-import { publishFlows } from "../whatsapp/flows.server";
+import { getSettings, updateSettings } from "../lib/core/settings.server";
+import { getShopName } from "../lib/shopify/shop.server";
+import { lockedPlan } from "../lib/billing/plans.server";
+import { getConnection } from "../lib/whatsapp/config.server";
+import { publishFlows } from "../lib/whatsapp/flows.server";
 import { Bubble, FormSaveBar, Phone, PhoneNote, checked, useDraft, useToast, val, useT } from "../components/admin";
+import { Badge, PageHead, Section, Toggle } from "../components/mfs";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
   const [s, storeName] = await Promise.all([getSettings(session.shop), getShopName(session.shop, admin)]);
-  return { hasFlows: s.flowIds !== "{}", connected: !!(await getConnection(session.shop)), locked: !(await hasFeature(session.shop, "selfservice")), s: { ssReturns: s.ssReturns, ssAddress: s.ssAddress, ssReorder: s.ssReorder }, storeName };
+  return { hasFlows: s.flowIds !== "{}", connected: !!(await getConnection(session.shop)), locked: await lockedPlan(session.shop, "selfservice"), s: { ssReturns: s.ssReturns, ssAddress: s.ssAddress, ssReorder: s.ssReorder }, storeName };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -61,39 +62,40 @@ export default function SelfService() {
 
   return (
     <s-page heading={t("Customer self-service")}>
+      <PageHead icon="user" title={"Customer self-service"} sub={"A WhatsApp menu customers use to track, return or change their orders."} back="/app/settings" />
       <s-link slot="breadcrumb-actions" href="/app/settings">Settings</s-link>
       <FormSaveBar id="ss-save" open={dirty} saving={fetcher.state !== "idle"} onDiscard={discard}
         onSave={() => fetcher.submit(s, { method: "post", encType: "application/json" })} />
 
       {locked && (
-        <s-banner tone="info" heading="WhatsApp Flows and self-service are on the Standard plan">
+        <s-banner tone="info" heading={`WhatsApp Flows and self-service are on the ${locked} plan`}>
           You can look around, but the menu stays off until you upgrade.
           <s-button slot="secondary-actions" href="/app/settings/plan?need=selfservice">View plans</s-button>
         </s-banner>
       )}
-      <s-section heading="Menu options">
+      <Section heading="Menu options" sub="What customers can sort out themselves on WhatsApp">
         <s-stack gap="base">
           <s-paragraph>When a customer messages your WhatsApp number, they get a short menu so they can sort common questions out themselves. Anything else goes to your Inbox.</s-paragraph>
           {OPTIONS.map(([k, title, desc]) => (
-            <s-switch key={k} label={title} details={desc} checked={s[k]} onChange={(e) => set({ [k]: checked(e) })} />
+            <Toggle key={k} label={title} details={desc} checked={s[k]} onChange={(e) => set({ [k]: checked(e) })} />
           ))}
         </s-stack>
-      </s-section>
+      </Section>
 
-      <s-section heading="WhatsApp Flows">
+      <Section heading="WhatsApp Flows" sub="Forms that open inside WhatsApp">
         <s-stack gap="base">
-          <s-paragraph>Forms that open inside WhatsApp for returns and address changes. Until they are published, customers use the chat menu.</s-paragraph>
+          <s-paragraph>Used for returns and address changes. Until they are published, customers use the chat menu.</s-paragraph>
           {hasFlows
-            ? <s-badge tone="success">Published</s-badge>
+            ? <div><Badge tone="yes">Published</Badge></div>
             : <s-stack direction="inline"><s-button disabled={!connected} loading={fetcher.state !== "idle"} onClick={() => fetcher.submit({ intent: "flows" }, { method: "post", encType: "application/json" })}>Publish WhatsApp Flows</s-button></s-stack>}
         </s-stack>
-      </s-section>
+      </Section>
 
-      <s-section heading="Opt-out">
-        <s-paragraph>A customer who replies STOP is unsubscribed from WhatsApp marketing in Shopify. They still get order updates.</s-paragraph>
-      </s-section>
+      <Section heading="Unsubscribe" sub="Customers who reply STOP">
+        <s-paragraph>A customer who replies STOP stops getting WhatsApp offers (Shopify records it too). They still get order updates.</s-paragraph>
+      </Section>
 
-      <s-section heading="Preview" slot="aside">
+      <Section heading="Preview" sub="What the customer sees on WhatsApp" slot="aside">
         <s-stack gap="base">
           <s-select label="Show" value={preview} onChange={(e) => setPreview(val(e) as Key)}>
             {OPTIONS.map(([k, title]) => <s-option key={k} value={k}>{title}</s-option>)}
@@ -115,7 +117,7 @@ export default function SelfService() {
             )}
           </Phone>
         </s-stack>
-      </s-section>
+      </Section>
     </s-page>
   );
 }

@@ -2,12 +2,12 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Form, Link, useFetcher, useLoaderData, useSearchParams } from "react-router";
 import db from "../db.server";
 import { audit, requireOps } from "../ops.server";
-import { flushQueue } from "../whatsapp/queue.server";
+import { flushQueue } from "../lib/whatsapp/queue.server";
 import { Badge, PageHead, type Tone, When, num } from "../components/ui";
-import { GRAPH_VERSION } from "../whatsapp/config.server";
+import { GRAPH_VERSION } from "../lib/whatsapp/config.server";
 import { apiVersion } from "../shopify.server";
-import { planOf } from "../whatsapp/plans.server";
-import { PLANS } from "../whatsapp/plans";
+import { planOf } from "../lib/billing/plans.server";
+import { PLANS } from "../lib/billing/plans";
 
 const DAY = 86_400_000;
 const EXPORT_DAYS = 7;

@@ -1,25 +1,33 @@
 import type { LoaderFunctionArgs } from "react-router";
 import { useLoaderData, useNavigate } from "react-router";
 import { authenticate } from "../shopify.server";
-import { hasFeature } from "../whatsapp/plans.server";
-import { byMessageType, campaignPerformance, cartRecovery, codOutcomes, optIns, topCities, whatsappFunnel } from "../whatsapp/analytics.server";
-import { storeReports } from "../whatsapp/storeReports.server";
+import { lockedPlan } from "../lib/billing/plans.server";
+import { byMessageType, campaignPerformance, cartRecovery, codOutcomes, dailyMessages, healthScores, messageFunnel, optIns, whatsappFunnel } from "../lib/reports/analytics.server";
+import { getShopTimezone } from "../lib/shopify/shop.server";
+import { storeReports } from "../lib/shopify/storeReports.server";
 import { Empty as AdminEmpty, openAdmin, useT } from "../components/admin";
-import { Badge, Bars, Card, Empty, Kpi, Kpis, Mfs, MoreLink, StatList } from "../components/mfs";
+import { Badge, Bars, Card, Empty, Kpi, Kpis, Mfs, MoreLink, PageHead, Section, StatList } from "../components/mfs";
+import { CATEGORICAL, Donut, Funnel, RadarChart, RateBar, STATUS, TrendChart } from "../components/charts";
+import { dayLabel } from "../components/ui";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
   const tab = new URL(request.url).searchParams.get("tab") ?? "whatsapp";
   const days = [7, 30, 60].includes(Number(new URL(request.url).searchParams.get("days"))) ? Number(new URL(request.url).searchParams.get("days")) : 30;
-  if (!(await hasFeature(shop, "analytics"))) return { locked: true as const };
-  const [funnel, previous, cod, cart, opt, campaigns, cities, types, prevTypes] = await Promise.all([
-    whatsappFunnel(shop, days), whatsappFunnel(shop, days, days), codOutcomes(shop, days), cartRecovery(shop, days), optIns(shop, days), campaignPerformance(shop, days), topCities(shop, days),
-    byMessageType(shop, days), byMessageType(shop, days, days),
+  const lock = await lockedPlan(shop, "analytics");
+  if (lock) return { locked: true as const, plan: lock };
+  const timeZone = await getShopTimezone(shop, admin);
+  const [funnel, previous, cod, prevCod, cart, prevCart, opt, prevOpt, campaigns, types, prevTypes, daily, steps] = await Promise.all([
+    whatsappFunnel(shop, days), whatsappFunnel(shop, days, days), codOutcomes(shop, days), codOutcomes(shop, days, days),
+    cartRecovery(shop, days), cartRecovery(shop, days, days), optIns(shop, days), optIns(shop, days, days), campaignPerformance(shop, days),
+    byMessageType(shop, days), byMessageType(shop, days, days), dailyMessages(shop, days, timeZone), messageFunnel(shop, days),
   ]);
+  const health = healthScores({ funnel, cod, cart, opt });
+  const prevHealth = healthScores({ funnel: previous, cod: prevCod, cart: prevCart, opt: prevOpt });
   const store = ["sales", "customers", "products"].includes(tab) ? await storeReports(admin, shop, days) : null;
   const revenueText = `${cart.currency} ${cart.revenueRecovered.toLocaleString()}`;
-  return { locked: false as const, tab, days, funnel, previous, cod, cart, opt, campaigns, cities, types, prevTypes, store, revenueText };
+  return { locked: false as const, tab, days, funnel, previous, cod, cart, opt, campaigns, types, prevTypes, store, revenueText, daily, steps, health, prevHealth };
 };
 
 type Store = Awaited<ReturnType<typeof storeReports>>;
@@ -36,73 +44,24 @@ function Rows({ head, rows, numeric = [] }: { head: string[]; rows: (string | nu
   );
 }
 
-/** Vertical bars per week, with the value on top. */
-function Columns({ items, format }: { items: { label: string; value: number }[]; format: (n: number) => string }) {
-  if (!items.some((i) => i.value)) return <Empty title="No orders in this period">Test orders and cancelled orders are left out (Settings → Analytics data).</Empty>;
-  const day = (l: string) => (/^\d{4}-\d{2}-\d{2}$/.test(l) ? new Date(`${l}T00:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : l);
-  const max = Math.max(1, ...items.map((i) => i.value));
-  const w = 560, h = 180, gap = 14, bw = Math.min(64, (w - gap * (items.length - 1)) / items.length);
-  const total = bw * items.length + gap * (items.length - 1);
-  const x0 = (w - total) / 2;
-  return (
-    <svg className="chart" viewBox={`0 0 ${w} ${h + 40}`} role="img" aria-label="Weekly chart">
-      {[0.25, 0.5, 0.75, 1].map((g) => <line key={g} className="g" x1={0} x2={w} y1={20 + h - h * g} y2={20 + h - h * g} />)}
-      {items.map((it, i) => {
-        const bh = Math.max(2, (it.value / max) * h);
-        const x = x0 + i * (bw + gap);
-        return (
-          <g key={it.label}>
-            <rect x={x} y={20 + h - bh} width={bw} height={bh} rx={4} fill="var(--brand)" />
-            <text x={x + bw / 2} y={14 + h - bh} textAnchor="middle" style={{ fill: "var(--ink-2)", fontWeight: 600 }}>{format(it.value)}</text>
-            <text x={x + bw / 2} y={h + 36} textAnchor="middle">{day(it.label)}</text>
-          </g>
-        );
-      })}
-    </svg>
-  );
+const dayText = (d: string) => (/^\d{4}-\d{2}-\d{2}$/.test(d) ? dayLabel(`${d}T00:00:00Z`) : d);
+const short = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(Math.round(n)));
+
+/** "+12%" / "-4%" chip comparing with the previous period (higher is better unless `lowerIsBetter`). */
+function Delta({ now, before, lowerIsBetter = false, points = false }: { now: number; before: number; lowerIsBetter?: boolean; points?: boolean }) {
+  if (!points && !before) return <span className="delta flat">new</span>;
+  const diff = points ? Math.round((now - before) * 10) / 10 : Math.round(((now - before) / before) * 100);
+  if (!diff) return <span className="delta flat">no change</span>;
+  const good = lowerIsBetter ? diff < 0 : diff > 0;
+  return <span className={`delta ${good ? "up" : "down"}`}>{diff > 0 ? "▲" : "▼"} {Math.abs(diff)}{points ? " pts" : "%"}</span>;
 }
 
-const AXES: [keyof Store["products"]["radar"][number]["scores"], string][] = [
-  ["sales", "Sales volume"], ["response", "Response rate"], ["cod", "COD share"], ["returns", "Return score"],
+const PRODUCT_AXES: [keyof Store["products"]["radar"][number]["scores"], string][] = [
+  ["sales", "Sales volume"], ["response", "COD replies"], ["cod", "COD share"], ["returns", "Kept (no return)"],
 ];
-const COLORS = ["var(--s1)", "var(--s2)", "var(--s3)"];
-
-/** Four-axis comparison of the top three products, with the same numbers in a table beside it. */
-function Radar({ items }: { items: Store["products"]["radar"] }) {
-  const c = 130;
-  const r = 92;
-  const pt = (i: number, v: number) => {
-    const a = -Math.PI / 2 + (i * 2 * Math.PI) / AXES.length;
-    return [c + Math.cos(a) * r * (v / 100), c + Math.sin(a) * r * (v / 100)];
-  };
-  return (
-    <div className="grid g2e" style={{ alignItems: "center", padding: "0 20px 20px" }}>
-      <svg className="chart" viewBox="0 0 260 260" style={{ maxWidth: 360, margin: "0 auto" }} role="img" aria-label="Product comparison chart">
-        {[25, 50, 75, 100].map((g) => <polygon key={g} points={AXES.map((_, i) => pt(i, g).join(",")).join(" ")} fill="none" className="g" />)}
-        {AXES.map(([, label], i) => {
-          const [x, y] = pt(i, 120);
-          return <text key={label} x={x} y={y} fontSize="9" textAnchor="middle" dominantBaseline="middle">{label}</text>;
-        })}
-        {items.map((p, j) => (
-          <polygon key={p.title} points={AXES.map(([k], i) => pt(i, p.scores[k]).join(",")).join(" ")} fill={COLORS[j]} fillOpacity="0.14" stroke={COLORS[j]} strokeWidth="2" />
-        ))}
-      </svg>
-      <div>
-        <div className="tbl-wrap">
-          <table className="tbl">
-            <thead><tr><th>Score</th>{items.map((p, j) => <th key={p.title} className="r"><span style={{ color: COLORS[j] }}>●</span> {p.title}</th>)}</tr></thead>
-            <tbody>{AXES.map(([k, label]) => <tr key={k}><td>{label}</td>{items.map((p) => <td key={p.title} className="r num">{p.scores[k]}</td>)}</tr>)}</tbody>
-          </table>
-        </div>
-        <p className="small faint" style={{ marginTop: 10 }}>Scores run from 0 to 100, higher is better. Sales is relative to the best seller; return score is 100 minus the share of orders with a return.</p>
-      </div>
-    </div>
-  );
-}
 
 function StoreReport({ tab, store }: { tab: string; store: Store }) {
   const money = (n: number) => `${store.currency} ${Math.round(n).toLocaleString()}`;
-  const short = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k` : String(Math.round(n)));
   const notes = [
     store.hidden.test ? `${store.hidden.test} test order${store.hidden.test > 1 ? "s" : ""} left out` : "",
     store.hidden.cancelled ? `${store.hidden.cancelled} cancelled left out` : "",
@@ -113,7 +72,7 @@ function StoreReport({ tab, store }: { tab: string; store: Store }) {
       <span>{store.measure}</span><span className="sep">·</span><span>Days in {store.timezone}</span>
       {notes && <><span className="sep">·</span><span>{notes}</span></>}
       {store.truncated && <><span className="sep">·</span><span className="bad">First 5,000 orders only</span></>}
-      <span className="end"><MoreLink to="/app/settings/data">Analytics data filters</MoreLink></span>
+      <span className="end"><MoreLink to="/app/settings/data">Report filters</MoreLink></span>
     </div>
   );
   if (tab === "sales") {
@@ -126,9 +85,15 @@ function StoreReport({ tab, store }: { tab: string; store: Store }) {
           <Kpi label="Average order value" value={money(store.sales.aov)} />
           <Kpi label="Discount codes used" value={String(store.sales.discounts.length)} />
         </Kpis>
-        <div className="grid g2e">
-          <Card title="Orders by week"><div className="pad"><Columns items={store.sales.weeks.map((w) => ({ label: w.label, value: w.orders }))} format={String} /></div></Card>
-          <Card title="Sales by week" sub={store.currency}><div className="pad"><Columns items={store.sales.weeks.map((w) => ({ label: w.label, value: w.revenue }))} format={short} /></div></Card>
+        <div className="an-grid even">
+          <Card title="Sales by week" sub={`${store.currency} · week starting`}>
+            <TrendChart width={440} label="Sales by week" labels={store.sales.weeks.map((w) => dayText(w.label))} format={short}
+              series={[{ name: "Sales", values: store.sales.weeks.map((w) => w.revenue), area: true }]} />
+          </Card>
+          <Card title="Orders by week" sub="Week starting">
+            <TrendChart width={440} label="Orders by week" labels={store.sales.weeks.map((w) => dayText(w.label))}
+              series={[{ name: "Orders", values: store.sales.weeks.map((w) => w.orders), area: true }]} />
+          </Card>
         </div>
         <Card title="Sales by discount code"><Rows head={["Code", "Orders", "Revenue"]} numeric={[1, 2]} rows={store.sales.discounts.map((x) => [x.code, x.orders, money(x.revenue)])} /></Card>
       </>
@@ -144,14 +109,35 @@ function StoreReport({ tab, store }: { tab: string; store: Store }) {
           <Kpi label="New customers" value={store.customers.fresh.toLocaleString()} detail={all ? `${Math.round((store.customers.fresh / all) * 100)}% of customers` : undefined} />
           <Kpi label="Returning customers" value={store.customers.returning.toLocaleString()} detail={all ? `${Math.round((store.customers.returning / all) * 100)}% of customers` : undefined} />
         </Kpis>
-        <Card title="Top spenders"><Rows head={["Customer", "Orders", "Spent"]} numeric={[1, 2]} rows={store.customers.top.map((c) => [c.name, c.orders, money(c.spent)])} /></Card>
+        <div className="an-grid even">
+          <Card title="New and returning" sub="Customers who ordered in this period">
+            <div className="viz" style={{ paddingTop: 8 }}>
+              <Donut label="New and returning customers" center={all ? `${Math.round((store.customers.returning / all) * 100)}%` : "—"} centerLabel="returning"
+                parts={[{ name: "New", value: store.customers.fresh, color: CATEGORICAL[0] }, { name: "Returning", value: store.customers.returning, color: CATEGORICAL[1] }]} />
+            </div>
+          </Card>
+          <Card title="Top spenders"><Rows head={["Customer", "Orders", "Spent"]} numeric={[1, 2]} rows={store.customers.top.map((c) => [c.name, c.orders, money(c.spent)])} /></Card>
+        </div>
       </>
     );
   }
   return (
     <>
       {source}
-      {store.products.radar.length > 0 && <Card title="Top 3 products compared" sub="Sales, replies, payment, delivery and returns"><Radar items={store.products.radar} /></Card>}
+      {store.products.radar.length > 0 && (
+        <Card title="Top products compared" sub="Each score runs 0–100, higher is better. Sales is relative to the best seller.">
+          <div className="an-grid even" style={{ alignItems: "center" }}>
+            <RadarChart label="Top products compared" axes={PRODUCT_AXES.map(([, l]) => l)}
+              series={store.products.radar.map((p, j) => ({ name: p.title, color: CATEGORICAL[j], values: PRODUCT_AXES.map(([k]) => p.scores[k]) }))} />
+            <div className="tbl-wrap" style={{ paddingInlineEnd: 20 }}>
+              <table className="tbl">
+                <thead><tr><th>Score</th>{store.products.radar.map((p, j) => <th key={p.title} className="r" title={p.title}><span style={{ color: CATEGORICAL[j] }}>●</span> {j + 1}</th>)}</tr></thead>
+                <tbody>{PRODUCT_AXES.map(([k, label]) => <tr key={k}><td>{label}</td>{store.products.radar.map((p) => <td key={p.title} className="r num">{p.scores[k]}</td>)}</tr>)}</tbody>
+              </table>
+            </div>
+          </div>
+        </Card>
+      )}
       <div className="grid g2e">
         <Card title="Best sellers" sub="Units sold">
           <div className="pad">{store.products.best.length ? <Bars rows={store.products.best.map((p) => ({ label: p.title, value: p.quantity }))} /> : <Empty title="No sales in this period" />}</div>
@@ -172,11 +158,12 @@ export default function Analytics() {
   if (d.locked) {
     return (
       <s-page heading={t("Analytics")}>
-        <s-section>
-          <AdminEmpty heading="Advanced Analytics is on the Business plan" action={<s-button slot="primary-action" variant="primary" href="/app/settings/plan">View plans</s-button>}>
-            See WhatsApp delivery, COD outcomes, cart recovery, top cities and sales reports in one place.
+        <PageHead icon="chart" title={"Analytics"} sub={"WhatsApp, COD and sales reports for your store."} />
+        <Section>
+          <AdminEmpty heading={`Advanced Analytics is on the ${d.plan} plan`} action={<s-button slot="primary-action" variant="primary" href="/app/settings/plan">View plans</s-button>}>
+            See WhatsApp delivery, COD outcomes, cart recovery and sales reports in one place.
           </AdminEmpty>
-        </s-section>
+        </Section>
       </s-page>
     );
   }
@@ -185,6 +172,7 @@ export default function Analytics() {
 
   return (
     <s-page heading={t("Analytics")}>
+      <PageHead icon="chart" title={"Analytics"} sub={"WhatsApp, COD and sales reports for your store."} />
       <s-button slot="secondary-actions" onClick={openAdmin("/analytics")}>Shopify Analytics</s-button>
       <Mfs>
         <div className="between">
@@ -201,50 +189,94 @@ export default function Analytics() {
             <div className="strip"><Badge tone="brand">From this app&apos;s message log</Badge><span>Counts WhatsApp messages and customer replies, not Shopify sales.</span></div>
 
             <Kpis>
-              <Kpi hero label="Messages sent" value={d.funnel.sent.toLocaleString()} detail={`${d.previous.sent.toLocaleString()} in the previous ${d.days} days`} />
-              <Kpi label="Delivered" value={`${d.funnel.deliveryRate}%`} detail={`was ${d.previous.deliveryRate}%`} />
-              <Kpi label="Read" value={`${d.funnel.readRate}%`} detail={`was ${d.previous.readRate}%`} />
-              <Kpi label="Failed" value={d.funnel.failed.toLocaleString()} detail={d.funnel.sent ? `${Math.round((d.funnel.failed / d.funnel.sent) * 1000) / 10}% not delivered` : "No messages"} />
+              <Kpi hero label="Messages sent" value={d.funnel.sent.toLocaleString()} detail={<><Delta now={d.funnel.sent} before={d.previous.sent} /> vs previous {d.days} days</>} />
+              <Kpi label="Delivered" value={`${d.funnel.deliveryRate}%`} detail={<><Delta now={d.funnel.deliveryRate} before={d.previous.deliveryRate} points /> was {d.previous.deliveryRate}%</>} />
+              <Kpi label="Read" value={`${d.funnel.readRate}%`} detail={<><Delta now={d.funnel.readRate} before={d.previous.readRate} points /> was {d.previous.readRate}%</>} />
+              <Kpi label="Failed" value={d.funnel.failed.toLocaleString()} detail={<><Delta now={d.funnel.failed} before={d.previous.failed} lowerIsBetter /> {d.funnel.sent ? `${Math.round((d.funnel.failed / d.funnel.sent) * 1000) / 10}% not delivered` : ""}</>} />
             </Kpis>
 
-            <Card title="By message type" sub={`Last ${d.days} days · rates are of messages that reached WhatsApp`}>
-              <Rows head={["Message type", "Sent", `vs previous ${d.days} days`, "Delivered", "Read", "Replied", "Failed"]} numeric={[1, 2, 3, 4, 5, 6]}
-                rows={d.types.filter((r, i) => r.sent || r.failed || d.prevTypes[i].sent).map((r) => {
-                  const before = d.prevTypes.find((p) => p.key === r.key)?.sent ?? 0;
-                  return [
-                    r.label, r.sent.toLocaleString(), before ? `${r.sent >= before ? "+" : ""}${Math.round(((r.sent - before) / before) * 100)}%` : "—",
-                    `${r.deliveryRate}%`, `${r.readRate}%`, r.replyRate === null ? "—" : `${r.replyRate}%`, r.failed.toLocaleString(),
-                  ];
-                })} />
-            </Card>
-
-            <div className="grid g2e">
-              <Card title="Cash on delivery" sub={`${d.cod.total.toLocaleString()} COD orders · ${d.cod.waiting} waiting for a reply`} pad>
-                <StatList rows={[
-                  ["Confirmed by customer", `${d.cod.confirmRate}%`],
-                  ["Cancelled or no reply", `${d.cod.rtoRiskRate}%`],
-                  ["Flagged as RTO risk", d.cod.noReplyRtoRisk.toLocaleString()],
-                  ["Average time to reply", `${d.cod.avgResponseMinutes} min`],
-                  ["Verification codes sent", d.cod.otpVerificationsSent.toLocaleString()],
-                ]} />
+            <div className="an-grid">
+              <Card title="Messages over time" sub={`Per day, last ${d.days} days`}>
+                <TrendChart label="Messages per day" labels={d.daily.map((x) => dayText(x.day))}
+                  series={[
+                    { name: "Reached WhatsApp", values: d.daily.map((x) => x.sent), color: CATEGORICAL[0], area: true },
+                    { name: "Read", values: d.daily.map((x) => x.read), color: CATEGORICAL[1] },
+                  ]} />
               </Card>
-              <Card title="Growth" sub="Cart recovery and opt-ins" pad>
-                <StatList rows={[
-                  ["Revenue recovered", d.revenueText],
-                  ["Cart recovery rate", `${d.cart.recoveryRate}% (${d.cart.recovered} of ${d.cart.messaged})`],
-                  ["Carts abandoned", d.cart.abandoned.toLocaleString()],
-                  ["WhatsApp opt-ins", `${d.opt.optIns.toLocaleString()} · ${d.opt.optInRate}% of orders`],
-                  ["Opt-outs (replied STOP)", d.opt.optOuts.toLocaleString()],
+              <Card title="Delivery funnel" sub="Share that made it to each step">
+                <Funnel steps={[
+                  { name: "Reached WhatsApp", value: d.steps.sent },
+                  { name: "Delivered", value: d.steps.delivered },
+                  { name: "Read", value: d.steps.read },
+                  { name: "Customer replied", value: d.steps.replied },
                 ]} />
               </Card>
             </div>
 
-            <div className="grid g2">
-              <Card title="Campaigns" sub="Sent, delivered and read">
-                <Rows head={["Campaign", "Sent", "Delivered", "Read"]} numeric={[1, 2, 3]} rows={d.campaigns.map((c) => [c.name, c.sent, c.delivered, c.read])} />
+            <div className="an-grid even">
+              <Card title="WhatsApp health" sub="Six scores from 0 to 100, higher is better">
+                <RadarChart label="WhatsApp health compared with the previous period" axes={d.health.map((h) => h.label)}
+                  series={[{ name: `Last ${d.days} days`, values: d.health.map((h) => h.value) }, { name: "Previous period", values: d.prevHealth.map((h) => h.value), previous: true }]} />
               </Card>
-              <Card title="Top cities" sub="Orders by city" pad>
-                {d.cities.length ? <Bars rows={d.cities.map((c) => ({ label: c.city, value: c.orders }))} /> : <Empty title="No data yet" />}
+              <Card title="COD outcomes" sub={`${d.cod.total.toLocaleString()} COD orders · ${d.cod.waiting} still waiting · avg reply ${d.cod.avgResponseMinutes} min`}>
+                <div className="viz" style={{ paddingTop: 8 }}>
+                  <Donut label="COD outcomes" centerLabel="confirmed"
+                    center={(() => { const answered = d.cod.confirmed + d.cod.changeRequested + d.cod.noReplyRtoRisk + d.cod.cancelled; return answered ? `${Math.round((d.cod.confirmed / answered) * 100)}%` : "—"; })()}
+                    parts={[
+                      { name: "Confirmed", value: d.cod.confirmed, color: STATUS.good },
+                      { name: "Talk to agent", value: d.cod.changeRequested, color: STATUS.info },
+                      { name: "No reply", value: d.cod.noReplyRtoRisk, color: STATUS.warning },
+                      { name: "Cancelled", value: d.cod.cancelled, color: STATUS.critical },
+                    ]} />
+                </div>
+              </Card>
+            </div>
+
+            <Card title="By message type" sub={`Last ${d.days} days · rates are of messages that reached WhatsApp`}>
+              {d.types.some((r, i) => r.sent || r.failed || d.prevTypes[i].sent) ? (
+                <div className="tbl-wrap">
+                  <table className="tbl">
+                    <thead><tr><th>Message type</th><th className="r">Sent</th><th className="r">vs previous</th><th className="r">Delivered</th><th className="r">Read</th><th className="r">Replied</th><th className="r">Failed</th></tr></thead>
+                    <tbody>
+                      {d.types.filter((r, i) => r.sent || r.failed || d.prevTypes[i].sent).map((r) => {
+                        const before = d.prevTypes.find((p) => p.key === r.key)?.sent ?? 0;
+                        return (
+                          <tr key={r.key}>
+                            <td>{r.label}</td>
+                            <td className="r num">{r.sent.toLocaleString()}</td>
+                            <td className="r">{before || r.sent ? <Delta now={r.sent} before={before} /> : "—"}</td>
+                            <td className="r"><RateBar value={r.deliveryRate} /></td>
+                            <td className="r"><RateBar value={r.readRate} /></td>
+                            <td className="r">{r.replyRate === null ? <span className="faint">—</span> : <RateBar value={r.replyRate} />}</td>
+                            <td className="r num">{r.failed.toLocaleString()}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : <Empty title="No messages in this period" />}
+            </Card>
+
+            <div className="an-grid even">
+              <Card title="Growth" sub="Cart recovery and offer sign-ups" pad>
+                <StatList rows={[
+                  ["Revenue recovered", d.revenueText],
+                  ["Cart recovery rate", `${d.cart.recoveryRate}% (${d.cart.recovered} of ${d.cart.messaged})`],
+                  ["Carts abandoned", d.cart.abandoned.toLocaleString()],
+                  ["Signed up for WhatsApp offers", `${d.opt.optIns.toLocaleString()} · ${d.opt.optInRate}% of orders`],
+                  ["Unsubscribed (replied STOP)", d.opt.optOuts.toLocaleString()],
+                ]} />
+              </Card>
+              <Card title="Campaigns" sub="Read rate of each campaign">
+                {d.campaigns.length ? (
+                  <div className="tbl-wrap">
+                    <table className="tbl">
+                      <thead><tr><th>Campaign</th><th className="r">Sent</th><th className="r">Read</th></tr></thead>
+                      <tbody>{d.campaigns.map((c) => <tr key={c.name}><td>{c.name}</td><td className="r num">{c.sent.toLocaleString()}</td><td className="r"><RateBar value={c.sent ? Math.round((c.read / c.sent) * 100) : 0} /></td></tr>)}</tbody>
+                    </table>
+                  </div>
+                ) : <Empty title="No campaigns in this period" />}
               </Card>
             </div>
           </>

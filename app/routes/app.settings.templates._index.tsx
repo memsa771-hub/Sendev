@@ -1,160 +1,136 @@
-import { useEffect, useState } from "react";
+// Settings → Message templates. Read-only for merchants: the app's own messages are approved by our team,
+// and extra templates for campaigns and automations come from the admin template library.
+import { useEffect } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { useFetcher, useLoaderData } from "react-router";
+import { Link, useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
-import db from "../db.server";
-import { getConnection, GRAPH_VERSION } from "../whatsapp/config.server";
-import { submitMissingTemplates, type MetaTemplate } from "../whatsapp/metaTemplates";
-import { LANGUAGES, TEMPLATES, TEMPLATE_PURPOSE, type TemplateKey } from "../whatsapp/templates";
-import { getSettings, updateSettings } from "../whatsapp/settings.server";
-import { syncTemplateStatuses } from "../whatsapp/templateVersions.server";
-import { Kpi, Kpis, Mfs } from "../components/mfs";
-import { TemplateStatus, useToast, val, useT } from "../components/admin";
+import { getConnection, GRAPH_VERSION } from "../lib/whatsapp/config.server";
+import { approvedTemplateNames } from "../lib/whatsapp/metaTemplates";
+import { TEMPLATE_PURPOSE, type TemplateKey } from "../lib/whatsapp/templates";
+import { resolveTemplate } from "../lib/whatsapp/appTemplates.server";
+import { approvedTemplates } from "../lib/whatsapp/library.server";
+import { VAR_SOURCES } from "../lib/whatsapp/library";
+import { getSettings, updateSettings } from "../lib/core/settings.server";
+import { Badge, Empty, Kpi, Kpis, Mfs, PageHead, Section } from "../components/mfs";
+import { useToast, val, useT } from "../components/admin";
+
+// The messages the app sends by itself (style variants are picked by "Message style").
+const APP_MESSAGES: TemplateKey[] = ["order_confirmation", "cod_order_verification", "cod_otp", "order_shipped", "cart_reminder", "cart_reminder_discount", "review_request", "follow_up"];
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
-  const conn = await getConnection(session.shop);
-  let meta: MetaTemplate[] = [];
-  let error: string | null = null;
-  if (conn) {
-    try {
-      meta = await syncTemplateStatuses(conn);
-    } catch (e) {
-      error = (e as Error).message;
-    }
-  }
-  const [versions, settings] = await Promise.all([
-    conn ? db.templateVersion.findMany({ where: { wabaId: conn.wabaId }, orderBy: { version: "desc" } }) : [],
-    getSettings(session.shop),
-  ]);
-  const rows = (Object.keys(TEMPLATES) as TemplateKey[]).map((key) => {
-    const t = TEMPLATES[key];
-    const m = meta.find((x) => x.name === t.name && x.language === t.language);
-    const mine = versions.filter((v) => v.key === key);
-    return {
-      key,
-      name: t.name,
-      purpose: TEMPLATE_PURPOSE[key],
-      category: t.category.charAt(0) + t.category.slice(1).toLowerCase(),
-      status: conn ? m?.status ?? "NOT_SUBMITTED" : "NOT_SUBMITTED",
-      languages: [...new Set(["en", ...mine.filter((v) => v.status === "APPROVED").map((v) => v.language)])].length,
-      pending: mine.some((v) => v.status === "PENDING"),
-    };
-  });
-  return { rows, error, connected: !!conn, language: settings.language };
+  const shop = session.shop;
+  const [conn, settings, library] = await Promise.all([getConnection(shop), getSettings(shop), approvedTemplates(shop, "automation")]);
+  const approved = conn ? await approvedTemplateNames({ ...conn, version: GRAPH_VERSION }).catch(() => null) : null;
+  const app = await Promise.all(
+    APP_MESSAGES.map(async (key) => {
+      const t = await resolveTemplate(shop, key);
+      return { key, purpose: TEMPLATE_PURPOSE[key], ready: approved ? approved.has(t.name) : null };
+    }),
+  );
+  return {
+    connected: !!conn,
+    metaError: Boolean(conn && !approved),
+    messageStyle: settings.messageStyle,
+    app,
+    library: library.map((t) => ({
+      id: t.id, title: t.title, offer: t.category === "MARKETING", body: t.body,
+      fills: t.vars.map((v) => (v.source === "custom" ? `${v.label} (you type it)` : VAR_SOURCES[v.source].label)),
+      automationOnly: t.vars.some((v) => VAR_SOURCES[v.source].needsOrder),
+    })),
+  };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { session } = await authenticate.admin(request);
   const form = await request.formData();
-  if (form.get("intent") === "language") {
-    const language = String(form.get("language"));
-    if (!LANGUAGES.some(([c]) => c === language)) return { message: "Unknown language", error: true };
-    await getSettings(session.shop);
-    await updateSettings(session.shop, { language });
-    return { message: "Customer language saved", error: false };
-  }
-  const conn = await getConnection(session.shop);
-  if (!conn) return { message: "Connect WhatsApp first", error: true };
-  try {
-    const lines = await submitMissingTemplates({ ...conn, version: GRAPH_VERSION });
-    const failed = lines.filter((l) => !/submitted|already/.test(l));
-    return { message: failed.length ? failed.join(" · ") : "Templates sent to Meta for review", error: failed.length > 0 };
-  } catch (e) {
-    return { message: `Meta: ${(e as Error).message}`, error: true };
-  }
+  const messageStyle = String(form.get("messageStyle"));
+  if (!["friendly", "professional", "concise"].includes(messageStyle)) return { message: "Unknown style", error: true };
+  await updateSettings(session.shop, { messageStyle });
+  return { message: "Message style saved", error: false };
 };
 
 export default function Templates() {
   const t = useT();
-  const { rows, error, connected, language } = useLoaderData<typeof loader>();
+  const { connected, metaError, messageStyle, app, library } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const toast = useToast();
-  const [q, setQ] = useState("");
-  const [status, setStatus] = useState("");
-  const missing = rows.some((r) => r.status === "NOT_SUBMITTED");
-  const count = (st: string) => rows.filter((r) => r.status === st).length;
+  const ready = app.filter((a) => a.ready).length;
 
   useEffect(() => {
     if (fetcher.state === "idle" && fetcher.data) toast(fetcher.data.message, fetcher.data.error);
   }, [fetcher.state, fetcher.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const shown = rows.filter(
-    (r) =>
-      (!q || `${r.name} ${r.purpose}`.toLowerCase().includes(q.toLowerCase())) &&
-      (!status || r.status === status || (status === "PENDING" && (r.status === "IN_APPEAL" || r.pending))),
-  );
-
   return (
-    <s-page heading={t("Templates")}>
+    <s-page heading={t("Message templates")}>
+      <PageHead icon="file" title={"Message templates"} sub=<>The messages customers receive. WhatsApp approves each one; our team takes care of that for you.</> back="/app/settings"
+        actions={<Link className="ph-btn" to="/app/settings/templates/preview">Preview all messages</Link>} />
       <s-link slot="breadcrumb-actions" href="/app/settings">Settings</s-link>
-      <s-paragraph color="subdued">{"The messages customers receive. Meta approves each one before it can be sent."}</s-paragraph>
-      {connected && missing && (
-        <s-button slot="primary-action" variant="primary" loading={fetcher.state !== "idle"}
-          onClick={() => fetcher.submit({ intent: "submit" }, { method: "post" })}>Submit to Meta</s-button>
-      )}
-      <s-button slot="secondary-actions" href="/app/settings/templates/preview">Preview all messages</s-button>
 
       {!connected && (
-        <s-banner tone="warning" heading="Connect WhatsApp to submit templates">
-          Meta must approve each template before it can be sent.
+        <s-banner tone="warning" heading="Connect WhatsApp to send messages">
           <s-button slot="secondary-actions" href="/app/settings/whatsapp">Connect WhatsApp</s-button>
         </s-banner>
       )}
-      {error && <s-banner tone="critical" heading="Couldn't load template status from Meta">{error}</s-banner>}
+      {metaError && <s-banner tone="warning">Couldn&apos;t check WhatsApp right now. Try again in a minute.</s-banner>}
 
       <Mfs>
         <Kpis>
-          <Kpi hero label="Approved by Meta" value={`${count("APPROVED")} / ${rows.length}`} meter={rows.length ? (count("APPROVED") / rows.length) * 100 : 0} detail="ready to send" />
-          <Kpi label="In review" value={String(rows.filter((r) => r.status === "PENDING" || r.status === "IN_APPEAL" || r.pending).length)} detail="usually minutes to a few hours" />
-          <Kpi label="Rejected" value={String(count("REJECTED") + count("FAILED"))} detail="open one to edit and resubmit" />
-          <Kpi label="Not submitted" value={String(count("NOT_SUBMITTED"))} detail={missing && connected ? "use Submit to Meta" : "all submitted"} />
+          <Kpi hero label="App messages ready" value={`${ready} / ${app.length}`} meter={app.length ? (ready / app.length) * 100 : 0} detail="approved by WhatsApp" />
+          <Kpi label="Templates you can use" value={String(library.length)} detail="in Campaigns and Automations" />
         </Kpis>
       </Mfs>
 
-      <s-section padding="none">
-        <s-table>
-          <s-stack slot="filters" direction="inline" gap="small">
-            <s-search-field label="Search templates" labelAccessibilityVisibility="exclusive" placeholder="Search templates" value={q} onInput={(e) => setQ(val(e))} />
-            <s-select label="Status" labelAccessibilityVisibility="exclusive" value={status} onChange={(e) => setStatus(val(e))}>
-              <s-option value="">All statuses</s-option>
-              <s-option value="APPROVED">Approved</s-option>
-              <s-option value="PENDING">In review</s-option>
-              <s-option value="REJECTED">Rejected</s-option>
-              <s-option value="NOT_SUBMITTED">Not submitted</s-option>
-            </s-select>
-          </s-stack>
-          <s-table-header-row>
-            <s-table-header listSlot="primary">Template</s-table-header>
-            <s-table-header listSlot="secondary">Used for</s-table-header>
-            <s-table-header listSlot="labeled">Category</s-table-header>
-            <s-table-header listSlot="labeled" format="numeric">Languages</s-table-header>
-            <s-table-header listSlot="inline">Status</s-table-header>
-          </s-table-header-row>
-          <s-table-body>
-            {shown.map((r) => (
-              <s-table-row key={r.key} clickDelegate={`t-${r.key}`}>
-                <s-table-cell><s-link id={`t-${r.key}`} href={`/app/settings/templates/${r.key}`}>{r.name}</s-link></s-table-cell>
-                <s-table-cell>{r.purpose}</s-table-cell>
-                <s-table-cell>{r.category}</s-table-cell>
-                <s-table-cell>{r.languages}</s-table-cell>
-                <s-table-cell>
-                  <s-stack direction="inline" gap="small-300"><TemplateStatus s={r.status} />{r.pending && <s-badge tone="warning">Edit in review</s-badge>}</s-stack>
-                </s-table-cell>
-              </s-table-row>
-            ))}
-          </s-table-body>
-        </s-table>
-        {!shown.length && <s-box padding="base"><s-text color="subdued">No templates match your search.</s-text></s-box>}
-      </s-section>
+      <Section flush heading="App messages" sub="Sent automatically by the app">
+        <div className="tbl-wrap">
+          <table className="tbl">
+            <thead><tr><th>Message</th><th>Status</th></tr></thead>
+            <tbody>
+              {app.map((a) => (
+                <tr key={a.key}>
+                  <td>{a.purpose}</td>
+                  <td>{a.ready === null ? <Badge>—</Badge> : a.ready ? <Badge tone="yes">Ready</Badge> : <Badge tone="hold">Waiting for WhatsApp approval</Badge>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Section>
 
-      <s-section heading="Customer language">
-        <s-select label="Send messages in" value={language}
-          details="Templates without an approved translation are sent in English."
-          onChange={(e) => fetcher.submit({ intent: "language", language: val(e) }, { method: "post" })}>
-          {LANGUAGES.map(([c, l]) => <s-option key={c} value={c}>{l}</s-option>)}
+      <Section flush heading="Templates for campaigns and automations" sub="Ready-made messages approved by WhatsApp. Pick them when you create a campaign or a rule">
+        {library.length ? (
+          <div className="tbl-wrap">
+            <table className="tbl">
+              <thead><tr><th>Template</th><th>Message</th><th>Filled in for you</th></tr></thead>
+              <tbody>
+                {library.map((l) => (
+                  <tr key={l.id}>
+                    <td><div style={{ fontWeight: 500 }}>{l.title}</div>
+                      <s-stack direction="inline" gap="small-300">
+                        <Badge tone={l.offer ? "info" : undefined}>{l.offer ? "Offer" : "Update"}</Badge>
+                        {l.automationOnly && <Badge>Automations only</Badge>}
+                      </s-stack></td>
+                    <td className="muted" dir="auto" style={{ whiteSpace: "pre-line", maxWidth: 420 }}>{l.body}</td>
+                    <td className="muted">{l.fills.length ? l.fills.map((f, i) => `{{${i + 1}}} ${f}`).join(" · ") : "Nothing"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <Empty title="No templates yet">New templates are added by our team and show up here once WhatsApp approves them.</Empty>
+        )}
+      </Section>
+
+      <Section heading="Message style" sub="Wording of order confirmation and COD messages">
+        <s-select label="Message style" value={messageStyle}
+          details="Each style is approved by WhatsApp separately. After changing it, check that the messages above show Ready."
+          onChange={(e) => fetcher.submit({ messageStyle: val(e) }, { method: "post" })}>
+          <s-option value="friendly">Friendly</s-option>
+          <s-option value="professional">Professional</s-option>
+          <s-option value="concise">Concise</s-option>
         </s-select>
-      </s-section>
+      </Section>
     </s-page>
   );
 }

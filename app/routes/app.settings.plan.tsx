@@ -3,14 +3,28 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { activatePurchase, grantPlan, planStatus } from "../whatsapp/plans.server";
-import { FEATURE_LABEL, INCLUDED_EVERYWHERE, PLANS, durationLabel, type Feature, type PlanName } from "../whatsapp/plans";
-import { billingEvent, couponProblem, getPlanCatalog, getSale, normalizeCode, offerFor } from "../whatsapp/pricing.server";
-import { updateSettings } from "../whatsapp/settings.server";
+import { activatePurchase, grantPlan, planStatus } from "../lib/billing/plans.server";
+import { FEATURES, FEATURE_LABEL, INCLUDED_EVERYWHERE, PLANS, durationLabel, type Feature, type PlanName } from "../lib/billing/plans";
+import { billingEvent, couponProblem, getPlanCatalog, getSale, normalizeCode, offerFor } from "../lib/billing/pricing.server";
+import { updateSettings } from "../lib/core/settings.server";
 import { useT, useToast } from "../components/admin";
-import { Badge, Card, Kpi, Kpis, Mfs } from "../components/mfs";
+import type { ReactNode } from "react";
+import { Badge, Card, Kpi, Kpis, Mfs, PageHead } from "../components/mfs";
+import { dayLabel } from "../components/ui";
 
 const isTest = process.env.NODE_ENV !== "production";
+
+// One line under each feature in the comparison table.
+const FEATURE_DETAIL: Record<Feature, string> = {
+  cart: "Up to 3 WhatsApp reminders with discount codes",
+  automations: "Reminders to COD customers who don't reply, VIP tags, your own rules",
+  selfservice: "Returns and address changes inside WhatsApp",
+  otp: "Risky COD orders confirm with a 6-digit code",
+  campaigns: "Send to Shopify customer segments who signed up for offers",
+  audit: "Proof of WhatsApp marketing consent",
+  analytics: "WhatsApp, COD, sales, customers and products",
+  ai: "A short weekly report sent to your phone",
+};
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, billing } = await authenticate.admin(request);
@@ -42,7 +56,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     override: st.override,
     seats: seats.map((x) => ({ staff: x.staff, since: x.createdAt.toISOString() })),
     grants: st.grants,
-    need: need && need in FEATURE_LABEL ? { label: FEATURE_LABEL[need], plan: PLANS.find((p) => catalog[p].features.includes(need)) ?? "Business" } : null,
+    need: need && need in FEATURE_LABEL ? { key: need, label: FEATURE_LABEL[need], plan: PLANS.find((p) => catalog[p].features.includes(need)) ?? PLANS[PLANS.length - 1] } : null,
   };
 };
 
@@ -65,15 +79,23 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     await billingEvent({ shop: session.shop, type: "coupon", detail: `Applied code ${code}`, actor: "merchant" });
     return { message: `Code ${code} applied` };
   }
-  const plan = String(form.get("plan")) as PlanName;
-  if (plan !== "Basic" && plan !== "Standard" && plan !== "Business") return { message: "Unknown plan" };
+  const chosen = String(form.get("plan")) as PlanName;
+  // The first plan is the free trial; every other plan in the catalog can be bought.
+  if (!PLANS.includes(chosen) || chosen === PLANS[0]) return { message: "Unknown plan" };
+  const plan = chosen as Exclude<PlanName, "Free">;
   const catalog = await getPlanCatalog();
   const offer = await offerFor(session.shop, plan, { catalog });
   // A 100% discount: nothing to charge, so the plan starts straight away.
   if (offer.price < 0.5) {
+    if (offer.coupon) {
+      // Claim one use atomically (never past maxUses, even with two clicks at once), and use the code up
+      // for this store, so a free code can't be applied again for endless free periods.
+      const claimed = await db.$executeRaw`UPDATE "Coupon" SET "uses" = "uses" + 1 WHERE "code" = ${offer.coupon} AND ("maxUses" IS NULL OR "uses" < "maxUses")`;
+      await updateSettings(session.shop, { coupon: null }, { type: "merchant", id: session.shop });
+      if (claimed !== 1) return { message: "This code has been used up.", error: true };
+    }
     await grantPlan(session.shop, plan, catalog[plan].days);
     await billingEvent({ shop: session.shop, type: "purchase", plan, amount: 0, detail: `Free with ${offer.label ?? "discount"}`, actor: "merchant" });
-    if (offer.coupon) await db.coupon.updateMany({ where: { code: offer.coupon }, data: { uses: { increment: 1 } } });
     return { message: `${plan} plan is on` };
   }
   // Remember the offered price, so the purchase is recorded at what the merchant actually paid.
@@ -103,15 +125,25 @@ export default function Plan() {
     : d.override
       ? `${d.plan} plan, set by our support team.`
       : d.active
-        ? `${d.plan} plan${d.endsAt ? ` · until ${new Date(d.endsAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}` : ""}`
-        : `Your ${d.plan} plan ended${d.endsAt ? ` on ${new Date(d.endsAt).toLocaleDateString()}` : ""}. Messages are paused until you choose a plan.`;
+        ? `${d.plan} plan${d.endsAt ? ` · until ${dayLabel(d.endsAt, true)}` : ""}`
+        : `Your ${d.plan} plan ended${d.endsAt ? ` on ${dayLabel(d.endsAt, true)}` : ""}. Messages are paused until you choose a plan.`;
   const usedPct = d.limit ? (d.used / d.limit) * 100 : null;
+  const col = (p: PlanName) => (p === d.plan && d.active && !d.devStore ? "on" : p === "Standard" ? "pop" : "");
+  const Row = ({ label, detail, cells, hot }: { label: string; detail?: string; cells: (string | boolean)[]; hot?: boolean }) => (
+    <tr className={hot ? "hot" : ""}>
+      <td className="lead"><div>{label}</div>{detail && <div className="faint small">{detail}</div>}</td>
+      {cells.map((c, i) => (
+        <td key={PLANS[i]} className={col(PLANS[i])}>{cell(c)}</td>
+      ))}
+    </tr>
+  );
 
   return (
-    <s-page heading={t("Plan")} inlineSize="large">
+    <s-page heading={t("Plan & billing")} inlineSize="large">
+      <PageHead icon="card" title={"Plan & billing"} sub={"Your plan, messages used this period, and billing."} back="/app/settings" />
       <s-link slot="breadcrumb-actions" href="/app/settings">Settings</s-link>
-      {d.need && <s-banner tone="info" heading={`${d.need.label} needs the ${d.need.plan} plan`}>Choose a plan below to turn it on.</s-banner>}
-      {d.sale && <s-banner tone="success" heading={d.sale.label}>{d.sale.until ? `Until ${new Date(d.sale.until).toLocaleDateString(undefined, { month: "short", day: "numeric" })}. ` : ""}The discount is applied when you choose a plan.</s-banner>}
+      {d.need && <s-banner tone="info" heading={`Available from the ${d.need.plan} plan: ${d.need.label}`}>It is highlighted in the table below.</s-banner>}
+      {d.sale && <s-banner tone="success" heading={d.sale.label}>{d.sale.until ? `Until ${dayLabel(d.sale.until)}. ` : ""}The discount is applied when you choose a plan.</s-banner>}
 
       <Mfs>
         <Kpis three>
@@ -121,45 +153,56 @@ export default function Plan() {
           <Kpi label="Team inbox seats" value={d.seatLimit === null ? `${d.seats.length} used` : `${d.seats.length} / ${d.seatLimit}`} detail={d.seatLimit === null ? "Unlimited seats" : "Taken when a staff member first replies"} />
         </Kpis>
 
-        <div className="plans">
-          {PLANS.map((p, i) => {
-            const info = d.catalog[p];
-            const offer = d.offers[p];
-            const prev = i ? PLANS[i - 1] : null;
-            const added = info.features.filter((x) => !prev || !d.catalog[prev].features.includes(x));
-            const current = p === d.plan && d.active && !d.devStore;
-            return (
-              <div key={p} className={`plan${current ? " on" : p === "Standard" ? " pop" : ""}`}>
-                <div className="between">
-                  <span className="t">{p}</span>
-                  {current ? <Badge tone="yes">Current</Badge> : p === "Standard" ? <Badge tone="brand">Most popular</Badge> : null}
-                </div>
-                <div>
-                  <div className="price">
-                    {offer.percent > 0 && <s style={{ fontSize: "0.6em", opacity: 0.55, marginInlineEnd: 6 }}>${info.price}</s>}
-                    {info.price ? `$${offer.price}` : "Free"}<small>{info.price ? ` / ${durationLabel(info.days)}` : ` for ${durationLabel(info.days)}`}</small>
-                  </div>
-                  <div className="small faint">{offer.percent > 0 ? offer.label : info.price ? "One-time charge, no auto-renewal" : "No card needed"}</div>
-                </div>
-                <div className="small" style={{ fontWeight: 600 }}>
-                  {info.messages === null ? "Unlimited messages (fair use)" : `${info.messages.toLocaleString()} messages`}
-                </div>
-                <div className="ticks">
-                  {prev ? <div style={{ fontWeight: 500 }}>Everything in {prev}</div> : INCLUDED_EVERYWHERE.map((x) => <div key={x}>{x}</div>)}
-                  {added.map((x) => <div key={x}>{FEATURE_LABEL[x]}</div>)}
-                  <div>{info.seats === null ? "Unlimited inbox seats" : `${info.seats} inbox seat${info.seats > 1 ? "s" : ""}`}</div>
-                  <div>{info.support}</div>
-                </div>
-                {current || p === "Free" ? (
-                  <s-button disabled>{current ? "Your plan" : "Included on install"}</s-button>
-                ) : (
-                  <s-button variant={p === "Standard" ? "primary" : "secondary"} loading={busy}
-                    onClick={() => f.submit({ plan: p }, { method: "post" })}>{`Choose ${p}`}</s-button>
-                )}
-              </div>
-            );
-          })}
+        <div className="ptbl-wrap">
+          <table className="ptbl">
+            <thead>
+              <tr>
+                <th className="lead">
+                  <div className="note">Prices in US dollars. Each plan is a one-time charge on your Shopify bill and doesn&apos;t renew by itself.</div>
+                </th>
+                {PLANS.map((p) => {
+                  const info = d.catalog[p];
+                  const offer = d.offers[p];
+                  const current = p === d.plan && d.active && !d.devStore;
+                  return (
+                    <th key={p} className={col(p)}>
+                      <div className="name">
+                        {p}
+                        {current ? <Badge tone="yes">Current</Badge> : p === "Standard" ? <Badge tone="brand">Popular</Badge> : null}
+                      </div>
+                      <div className="price">
+                        {offer.percent > 0 && <s>${info.price}</s>}
+                        {info.price ? `$${offer.price}` : "Free"}
+                      </div>
+                      <div className="per">{info.price ? `for ${durationLabel(info.days)}` : `for ${durationLabel(info.days)}, no card needed`}</div>
+                      {offer.percent > 0 && <div className="per off">{offer.label}</div>}
+                      {current || p === "Free" ? (
+                        <s-button disabled>{current ? "Your plan" : "Starts on install"}</s-button>
+                      ) : (
+                        <s-button variant={p === "Standard" || p === d.need?.plan ? "primary" : "secondary"} loading={busy}
+                          onClick={() => f.submit({ plan: p }, { method: "post" })}>{`Choose ${p}`}</s-button>
+                      )}
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              <tr className="group"><td colSpan={5}>Limits</td></tr>
+              <Row label="WhatsApp messages" cells={PLANS.map((p) => (d.catalog[p].messages === null ? "Unlimited (fair use)" : d.catalog[p].messages!.toLocaleString()))} />
+              <Row label="Plan length" cells={PLANS.map((p) => durationLabel(d.catalog[p].days))} />
+              <Row label="Team inbox seats" cells={PLANS.map((p) => (d.catalog[p].seats === null ? "Unlimited" : String(d.catalog[p].seats)))} />
+              <Row label="Support" cells={PLANS.map((p) => d.catalog[p].support)} />
+              <tr className="group"><td colSpan={5}>Features</td></tr>
+              <Row label="Order confirmation, COD buttons, shipping updates, Inbox" detail="Everything listed under the table" cells={PLANS.map(() => true)} />
+              {FEATURES.map((ft) => (
+                <Row key={ft} label={FEATURE_LABEL[ft]} detail={FEATURE_DETAIL[ft]} hot={d.need?.key === ft}
+                  cells={PLANS.map((p) => d.catalog[p].features.includes(ft))} />
+              ))}
+            </tbody>
+          </table>
         </div>
+        <p className="small faint">Every plan includes: {INCLUDED_EVERYWHERE.join(" · ")}.</p>
 
         <Card title="Discount code" sub={d.coupon ? (d.couponIssue ? `${d.coupon}: ${d.couponIssue}` : `${d.coupon} is applied to the prices above`) : "Have a code from us? Enter it here."}>
           <div style={{ padding: "0 20px 16px" }}>
@@ -182,7 +225,7 @@ export default function Plan() {
                   {d.seats.map((x) => (
                     <tr key={x.staff}>
                       <td>{x.staff}</td>
-                      <td className="faint">{new Date(x.since).toLocaleDateString()}</td>
+                      <td className="faint">{dayLabel(x.since, true)}</td>
                       <td className="r"><s-button variant="tertiary" onClick={() => f.submit({ intent: "seat", staff: x.staff }, { method: "post" })}>Free seat</s-button></td>
                     </tr>
                   ))}
@@ -196,4 +239,10 @@ export default function Plan() {
       </Mfs>
     </s-page>
   );
+}
+
+function cell(c: string | boolean): ReactNode {
+  if (c === true) return <span className="yes" aria-label="Included">✓</span>;
+  if (c === false) return <span className="no" aria-label="Not included">—</span>;
+  return c;
 }

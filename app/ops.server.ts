@@ -1,12 +1,16 @@
 // Ops console auth: completely separate from Shopify merchant login.
 // Two passwords in .env give two roles; optional IP allowlist; every change goes to AuditLog.
 import { createCookieSessionStorage, redirect } from "react-router";
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
-import { checkTotp } from "./whatsapp/totp";
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { checkTotp } from "./lib/core/totp";
 import db from "./db.server";
-import "./whatsapp/config.server"; // loads .env
+import "./lib/whatsapp/config.server"; // loads .env
 
 export type OpsRole = "full" | "readonly" | "billing";
+
+// The cookie signing secret. In production it must be set explicitly: a guessable or shared secret would
+// let anyone forge a "full" ops session. Without it, the console stays closed (see opsConfigured).
+const SESSION_SECRET = process.env.OPS_SESSION_SECRET || (process.env.NODE_ENV === "production" ? null : "dev-only-secret");
 
 const storage = createCookieSessionStorage({
   cookie: {
@@ -16,7 +20,7 @@ const storage = createCookieSessionStorage({
     secure: process.env.NODE_ENV === "production",
     path: "/", // client-side navigation requests /ops.data, which a path of /ops would not cover
     maxAge: 8 * 3600,
-    secrets: [process.env.OPS_SESSION_SECRET || process.env.SHOPIFY_API_SECRET || "dev-only-secret"],
+    secrets: [SESSION_SECRET ?? randomBytes(32).toString("hex")],
   },
 });
 
@@ -26,9 +30,21 @@ const same = (a: string, b: string) => {
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
+/**
+ * The caller's IP. Each proxy appends to X-Forwarded-For, so the entries a client can't fake are the last
+ * ones. OPS_TRUSTED_PROXIES (default 1) = how many proxies of our own sit in front of the app; we take the
+ * address the outermost of them saw. The leftmost entry is whatever the client sent and is never trusted.
+ */
 export function clientIp(request: Request) {
-  return (request.headers.get("x-forwarded-for")?.split(",")[0] ?? request.headers.get("x-real-ip") ?? "").trim();
+  const hops = Math.max(1, Number(process.env.OPS_TRUSTED_PROXIES) || 1);
+  const chain = (request.headers.get("x-forwarded-for") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (chain.length) return chain[Math.max(0, chain.length - hops)];
+  return (request.headers.get("x-real-ip") ?? "").trim();
 }
+
+/** Changes when a named account's password or authenticator is reset, which ends its open sessions. */
+const credentialStamp = (a: { passwordHash: string; totpSecret: string | null }) =>
+  createHash("sha256").update(`${a.passwordHash}|${a.totpSecret ?? ""}`).digest("hex").slice(0, 16);
 
 const splitList = (v: string | null | undefined) => (v ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 
@@ -44,7 +60,7 @@ export async function ipAllowed(request: Request) {
 }
 
 export function opsConfigured() {
-  return Boolean(process.env.OPS_PASSWORD);
+  return Boolean(process.env.OPS_PASSWORD) && Boolean(SESSION_SECRET);
 }
 
 // ---- Named accounts: password hash and authenticator-app code ----
@@ -60,11 +76,17 @@ export function checkPassword(password: string, stored: string) {
 }
 
 export async function login(request: Request, name: string, password: string, code = "") {
+  if (!SESSION_SECRET) return { error: "The ops console is not configured (OPS_SESSION_SECRET is missing)." };
   if (!(await ipAllowed(request))) return { error: "Sign-in is not allowed from this network." };
-  // 10 failed attempts from one network in 15 minutes locks sign-in there for a while.
+  // 10 failed attempts from one network in 15 minutes locks sign-in there for a while, and 50 from
+  // anywhere locks it for everyone (so rotating addresses doesn't help a password guesser).
   const ip = clientIp(request) || "unknown";
-  const recentFails = await db.auditLog.count({ where: { action: "login_failed", detail: ip, createdAt: { gte: new Date(Date.now() - 15 * 60_000) } } });
-  if (recentFails >= 10) return { error: "Too many failed attempts. Try again in 15 minutes." };
+  const since = new Date(Date.now() - 15 * 60_000);
+  const [recentFails, allFails] = await Promise.all([
+    db.auditLog.count({ where: { action: "login_failed", detail: ip, createdAt: { gte: since } } }),
+    db.auditLog.count({ where: { action: "login_failed", createdAt: { gte: since } } }),
+  ]);
+  if (recentFails >= 10 || allFails >= 50) return { error: "Too many failed attempts. Try again in 15 minutes." };
   const account = await db.adminUser.findUnique({ where: { email: name.trim().toLowerCase() } });
   if (account) {
     if (account.status !== "active" || !checkPassword(password, account.passwordHash) || !checkTotp(account.totpSecret, code.trim())) {
@@ -75,6 +97,7 @@ export async function login(request: Request, name: string, password: string, co
     session.set("actor", account.email);
     session.set("role", account.role);
     session.set("adminId", account.id);
+    session.set("stamp", credentialStamp(account));
     await audit(account.email, "login", null, `${account.role} from ${clientIp(request) || "unknown IP"}`);
     return { headers: { "Set-Cookie": await storage.commitSession(session) }, role: account.role as OpsRole };
   }
@@ -85,10 +108,12 @@ export async function login(request: Request, name: string, password: string, co
     await audit(name.trim() || "unknown", "login_failed", null, ip);
     return { error: "Wrong name or password." };
   }
+  // Shared-password sign-ins are marked as such: the typed name is not verified, so the audit log must say so.
+  const actor = `shared:${name.trim().slice(0, 50)}`;
   const session = await storage.getSession(request.headers.get("Cookie"));
-  session.set("actor", name.trim().slice(0, 60));
+  session.set("actor", actor);
   session.set("role", role);
-  await audit(name.trim(), "login", null, `${role} from ${clientIp(request) || "unknown IP"}`);
+  await audit(actor, "login", null, `${role} from ${clientIp(request) || "unknown IP"}`);
   return { headers: { "Set-Cookie": await storage.commitSession(session) }, role };
 }
 
@@ -105,11 +130,15 @@ export async function requireOps(request: Request, write = false, billingPage = 
   if (!(await ipAllowed(request))) throw new Response("Forbidden", { status: 403 });
   const session = await storage.getSession(request.headers.get("Cookie"));
   const actor = session.get("actor") as string | undefined;
-  const role = session.get("role") as OpsRole | undefined;
-  if (!actor || !role) throw redirect("/ops/login");
-  // A revoked account loses access on its next request.
+  let role = session.get("role") as OpsRole | undefined;
+  if (!actor || !role || !SESSION_SECRET) throw redirect("/ops/login");
+  // Named accounts: revoked, password/authenticator reset → signed out; role changes apply immediately.
   const adminId = session.get("adminId") as string | undefined;
-  if (adminId && (await db.adminUser.findUnique({ where: { id: adminId } }))?.status !== "active") throw redirect("/ops/login");
+  if (adminId) {
+    const account = await db.adminUser.findUnique({ where: { id: adminId } });
+    if (!account || account.status !== "active" || session.get("stamp") !== credentialStamp(account)) throw redirect("/ops/login");
+    role = account.role as OpsRole;
+  }
   if (role === "billing" && !billingPage) throw new Response("Billing access only", { status: 403 });
   if (write && role !== "full" && !(billingPage && role === "billing")) throw new Response("Read-only access", { status: 403 });
   return { actor, role, adminId: adminId ?? null };
@@ -127,9 +156,9 @@ export function auditWhere(p: URLSearchParams) {
   const from = p.get("from") ?? "";
   const to = p.get("to") ?? "";
   return {
-    ...(who ? { actor: { contains: who } } : {}),
+    ...(who ? { actor: { contains: who, mode: "insensitive" as const } } : {}),
     ...(action ? { action } : {}),
-    ...(shop ? { shop: { contains: shop } } : {}),
+    ...(shop ? { shop: { contains: shop, mode: "insensitive" as const } } : {}),
     ...(from || to ? { createdAt: { ...(from ? { gte: new Date(`${from}T00:00:00`) } : {}), ...(to ? { lte: new Date(`${to}T23:59:59.999`) } : {}) } } : {}),
   };
 }

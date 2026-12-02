@@ -2,8 +2,8 @@
 import type { ActionFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { normalizePhone } from "../whatsapp/logic";
-import { redactShop } from "../whatsapp/redact.server";
+import { normalizePhone } from "../lib/core/logic";
+import { redactShop } from "../lib/core/redact.server";
 
 type CustomerPayload = {
   customer?: { id: number; email?: string | null; phone?: string | null };
@@ -58,6 +58,18 @@ export const action = async ({ request }: ActionFunctionArgs) => {
         await db.chatMessage.deleteMany({ where: { shop, phone } });
         await db.consentLog.deleteMany({ where: { shop, phone } });
       }
+      if (orderIds.length) await db.campaignOrder.deleteMany({ where: { shop, orderId: { in: orderIds } } });
+      // Earlier data-request exports for this customer hold the same messages, chats and consent.
+      const exports = await db.dataExport.findMany({ where: { shop, kind: "customer_data_request" }, select: { id: true, payload: true } });
+      const theirs = exports.filter((x) => {
+        try {
+          const c = (JSON.parse(x.payload) as { customer?: { id?: number; phone?: string | null } }).customer;
+          return (p.customer?.id && c?.id === p.customer.id) || (phone && normalizePhone(c?.phone) === phone);
+        } catch {
+          return false;
+        }
+      });
+      if (theirs.length) await db.dataExport.deleteMany({ where: { id: { in: theirs.map((x) => x.id) } } });
       break;
     }
     case "SHOP_REDACT": {

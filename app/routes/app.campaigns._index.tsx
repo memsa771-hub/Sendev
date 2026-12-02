@@ -2,12 +2,12 @@ import type { LoaderFunctionArgs } from "react-router";
 import { Link, useLoaderData, useNavigate } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { campaignStats } from "../whatsapp/campaigns.server";
+import { campaignStats } from "../lib/jobs/campaigns.server";
 import { LockedBanner, useT } from "../components/admin";
-import { Badge, Card, Empty, Kpi, Kpis, Mfs, type BadgeTone } from "../components/mfs";
-import { hasFeature } from "../whatsapp/plans.server";
-import { getShopTimezone } from "../whatsapp/shop.server";
-import { formatWhen } from "../whatsapp/time";
+import { Badge, type BadgeTone, Card, Empty, Icon, Kpi, Kpis, Mfs, PageHead } from "../components/mfs";
+import { lockedPlan } from "../lib/billing/plans.server";
+import { getShopTimezone } from "../lib/shopify/shop.server";
+import { formatWhen } from "../lib/core/time";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
@@ -15,7 +15,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const campaigns = await db.campaign.findMany({ where: { shop: session.shop }, orderBy: { createdAt: "desc" }, take: 50 });
   const stats = await campaignStats(session.shop, campaigns.map((c) => c.id));
   return {
-    locked: !(await hasFeature(session.shop, "campaigns")),
+    locked: await lockedPlan(session.shop, "campaigns"),
     campaigns: campaigns.map((c) => ({
       id: c.id, revenue: c.revenue, name: c.name, segment: c.segmentName, status: c.status, when: formatWhen(c.sendAt, timeZone), recipients: c.recipients, ...stats(c.id),
     })),
@@ -36,11 +36,10 @@ export default function Campaigns() {
   const revenue = campaigns.reduce((a, c) => a + (c.revenue ?? 0), 0);
 
   return (
-    <s-page heading={t("Campaigns")}>
-      <s-button slot="primary-action" variant="primary" href="/app/campaigns/new" disabled={locked}>Create campaign</s-button>
-      {locked && <LockedBanner feature="Broadcast campaigns" plan="Standard" />}
+    <s-page heading={t("Campaigns")} inlineSize="large">
+      <PageHead icon="megaphone" title={"Campaigns"} sub={"WhatsApp offers to Shopify customer segments. Only customers who signed up for offers receive them."} actions={<>{!locked && <Link className="ph-cta" to="/app/campaigns/new"><Icon name="plus" size={16} />Create campaign</Link>}</>} />
+      {locked && <LockedBanner feature="Broadcast campaigns" plan={locked} />}
       <Mfs>
-        <p className="muted">Send WhatsApp offers to a Shopify customer segment. Only customers who opted in receive them.</p>
         {campaigns.length > 0 && (
           <Kpis>
             <Kpi hero label="Campaigns sent" value={done.length.toLocaleString()} detail={`${campaigns.filter((c) => c.status === "scheduled").length} scheduled`} />
@@ -75,7 +74,7 @@ export default function Campaigns() {
           ) : (
             <Empty title="Send your first WhatsApp campaign"
               action={!locked && <s-button variant="primary" href="/app/campaigns/new">Create campaign</s-button>}>
-              Pick a Shopify customer segment and an approved Marketing template. Only customers who opted in to WhatsApp receive it.
+              Pick a Shopify customer segment and an approved Marketing template. Only customers who signed up for WhatsApp offers receive it.
             </Empty>
           )}
         </Card>

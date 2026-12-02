@@ -3,15 +3,16 @@ import { useEffect, useState } from "react";
 import { Outlet, isRouteErrorResponse, useLoaderData, useLocation, useRouteError } from "react-router";
 import { RTL, adminLocale, translate } from "../i18n";
 import { LocaleContext } from "../components/admin";
+import { schemeCss } from "../components/mfs";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 
 import { authenticate, isPreview } from "../shopify.server";
 import db from "../db.server";
-import { getSettings } from "../whatsapp/settings.server";
-import { getShopPlan } from "../whatsapp/shop.server";
-import { getConnection } from "../whatsapp/config.server";
-import { activatePurchase, sendingBlocked } from "../whatsapp/plans.server";
+import { getSettings } from "../lib/core/settings.server";
+import { getShopPlan } from "../lib/shopify/shop.server";
+import { getConnection } from "../lib/whatsapp/config.server";
+import { activatePurchase, sendingBlocked } from "../lib/billing/plans.server";
 import whatsappStyles from "../styles/whatsapp.css?url";
 import embeddedStyles from "../styles/embedded.css?url";
 
@@ -40,7 +41,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   }
   const [conn, blocked] = await Promise.all([getConnection(session.shop), sendingBlocked(session.shop)]);
   // eslint-disable-next-line no-undef
-  return { preview: isPreview(request), apiKey: process.env.SHOPIFY_API_KEY || "", suspended: settings.suspended, banner: banner?.value || null, locale: new URL(request.url).searchParams.get("locale"), connected: !!conn, blocked };
+  return { preview: isPreview(request), apiKey: process.env.SHOPIFY_API_KEY || "", suspended: settings.suspended, banner: banner?.value || null, locale: new URL(request.url).searchParams.get("locale"), connected: !!conn, blocked, scheme: settings.scheme };
 };
 
 // In the local design preview there is no Shopify admin around the app: load Polaris directly and
@@ -59,7 +60,7 @@ function Shell({ preview, apiKey, children }: { preview: boolean; apiKey: string
 }
 
 export default function App() {
-  const { preview, apiKey, suspended, banner, locale: fromShopify, connected, blocked } = useLoaderData<typeof loader>();
+  const { preview, apiKey, suspended, banner, locale: fromShopify, connected, blocked, scheme } = useLoaderData<typeof loader>();
   const { pathname } = useLocation();
   // Shopify adds ?locale= when it opens the app; later page loads don't carry it, so keep the first one,
   // and ask App Bridge in the browser as a fallback.
@@ -77,6 +78,7 @@ export default function App() {
 
   return (
     <Shell preview={preview} apiKey={apiKey}>
+      <style>{schemeCss(scheme)}</style>
       {/* Shopify admin's own sidebar navigation (App Bridge). Sub-pages highlight their parent automatically. */}
       <s-app-nav>
         {/* The home link opens when the app name is clicked; Shopify doesn't list it, so Dashboard has its own entry. */}
@@ -85,11 +87,12 @@ export default function App() {
         <s-link href="/app/cod">{t("Orders & COD")}</s-link>
         <s-link href="/app/campaigns">{t("Campaigns")}</s-link>
         <s-link href="/app/automations">{t("Automations")}</s-link>
-        <s-link href="/app/ai">{t("AI Command")}</s-link>
         <s-link href="/app/analytics">{t("Analytics")}</s-link>
-        <s-link href="/app/settings">{t("Settings")}</s-link>
-        {/* Still listed until the client decides on it. Cart recovery is a tab in Orders & COD, Templates is in Settings. */}
+        {/* Cart recovery is a tab in Orders & COD, Templates is in Settings. */}
         <s-link href="/app/inbox">{t("Inbox")}</s-link>
+        {/* Client asked for AI Command second to last and Settings last. */}
+        <s-link href="/app/ai">{t("AI Command")}</s-link>
+        <s-link href="/app/settings">{t("Settings")}</s-link>
       </s-app-nav>
       {suspended ? (
         <s-page heading="Account paused">

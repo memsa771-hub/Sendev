@@ -3,31 +3,36 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { marketingTemplates } from "../whatsapp/campaigns.server";
-import { getShopName, getShopTimezone } from "../whatsapp/shop.server";
-import { hasFeature } from "../whatsapp/plans.server";
-import { formatWhen, parseTime12, todayIn, zonedTimeToUtc } from "../whatsapp/time";
+import { approvedTemplates } from "../lib/whatsapp/library.server";
+import { customLabels, fillParams } from "../lib/whatsapp/library";
+import { getConnection } from "../lib/whatsapp/config.server";
+import { getShopName, getShopTimezone } from "../lib/shopify/shop.server";
+import { lockedPlan } from "../lib/billing/plans.server";
+import { formatWhen, parseTime12, todayIn, zonedTimeToUtc } from "../lib/core/time";
 import { Bubble, Phone, PhoneNote, openAdmin, useToast, val, useT, LockedBanner } from "../components/admin";
+import { Icon, PageHead, RadioGroup, Section } from "../components/mfs";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
-  const locked = !(await hasFeature(session.shop, "campaigns"));
-  const [segRes, templates, storeName, timeZone] = await Promise.all([
+  const locked = await lockedPlan(session.shop, "campaigns");
+  const [segRes, templates, conn, storeName, timeZone] = await Promise.all([
     admin.graphql(`#graphql
       query Segments { segments(first: 100) { nodes { id name } } }`),
-    marketingTemplates(session.shop),
+    approvedTemplates(session.shop, "campaign"),
+    getConnection(session.shop),
     getShopName(session.shop, admin),
     getShopTimezone(session.shop, admin),
   ]);
   const segJson = (await segRes.json()) as { data?: { segments?: { nodes: { id: string; name: string }[] } } };
-  return { locked, segments: segJson.data?.segments?.nodes ?? [], templates: templates.list, templateError: templates.error, storeName, timeZone, today: todayIn(timeZone) };
+  return { locked, segments: segJson.data?.segments?.nodes ?? [], templates, connected: Boolean(conn), storeName, storeLink: `https://${session.shop}`, timeZone, today: todayIn(timeZone) };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { session, admin, redirect } = await authenticate.admin(request);
   const shop = session.shop;
-  if (!(await hasFeature(shop, "campaigns"))) return { errors: { name: "Broadcast campaigns are on the Standard plan" } as Record<string, string> };
-  const b = (await request.json()) as Record<string, string>;
+  const lock = await lockedPlan(shop, "campaigns");
+  if (lock) return { errors: { name: `Broadcast campaigns are on the ${lock} plan` } as Record<string, string> };
+  const b = (await request.json()) as Record<string, string> & { custom?: string[] };
   const name = String(b.name ?? "").trim().slice(0, 80);
   const errors: Record<string, string> = {};
   if (!name) errors.name = "Give the campaign a name";
@@ -44,8 +49,11 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
 
   // Re-check on the server: the template must still be approved and the segment must exist.
-  const tpl = (await marketingTemplates(shop)).list.find((t) => t.key === b.template);
-  if (!tpl) errors.template = "Pick an approved Marketing template";
+  const tpl = (await approvedTemplates(shop, "campaign")).find((t) => t.id === b.template);
+  if (!tpl) errors.template = "Pick a template from the list";
+  const labels = tpl ? customLabels(tpl.vars) : [];
+  const custom = labels.map((_, i) => String(b.custom?.[i] ?? "").trim().slice(0, 200));
+  labels.forEach((l, i) => { if (!custom[i]) errors[`custom${i}`] = `Enter the ${l.toLowerCase()}`; });
   const segRes = await admin.graphql(`#graphql
     query Segment($id: ID!) { segment(id: $id) { id name } }`, { variables: { id: b.segmentId || "gid://shopify/Segment/0" } });
   const seg = ((await segRes.json()) as { data?: { segment?: { id: string; name: string } | null } }).data?.segment;
@@ -53,19 +61,23 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   if (Object.keys(errors).length || !tpl || !seg) return { errors };
 
   const c = await db.campaign.create({
-    data: { shop, name, segmentId: seg.id, segmentName: seg.name, templateName: tpl.name, language: tpl.language, hasName: tpl.hasName, sendAt },
+    data: { shop, name, segmentId: seg.id, segmentName: seg.name, libraryTemplateId: tpl.id, templateName: tpl.name, language: tpl.language, customValues: JSON.stringify(custom), sendAt },
   });
   throw redirect(`/app/campaigns/${c.id}?created=1`);
 };
 
 export default function NewCampaign() {
   const t = useT();
-  const { segments, templates, templateError, storeName, locked, timeZone, today } = useLoaderData<typeof loader>();
+  const { segments, templates, connected, storeName, storeLink, locked, timeZone, today } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const toast = useToast();
-  const [form, setForm] = useState({ name: "", segmentId: segments[0]?.id ?? "", template: templates[0]?.key ?? "", when: "now", date: today, time: "10:00 AM" });
+  const [form, setForm] = useState({ name: "", segmentId: segments[0]?.id ?? "", template: templates[0]?.id ?? "", custom: [] as string[], when: "now", date: today, time: "10:00 AM" });
   const errors = fetcher.data?.errors ?? {};
-  const tpl = templates.find((t) => t.key === form.template);
+  const tpl = templates.find((t) => t.id === form.template);
+  const labels = tpl ? customLabels(tpl.vars) : [];
+  const previewText = tpl
+    ? tpl.body.replace(/\{\{\s*(\d+)\s*\}\}/g, (_, n) => fillParams(tpl.vars, { firstName: "Ayesha", storeName, storeLink }, labels.map((l, i) => form.custom[i] || `[${l}]`))[Number(n) - 1] ?? "")
+    : "";
   const busy = fetcher.state !== "idle";
   const parsed = parseTime12(form.time);
   const when = parsed && form.date ? formatWhen(zonedTimeToUtc(form.date, parsed.hour, parsed.minute, timeZone), timeZone) : null;
@@ -76,20 +88,23 @@ export default function NewCampaign() {
 
   const submit = () =>
     fetcher.submit(
-      { name: form.name, segmentId: form.segmentId, template: form.template, when: form.when, date: form.date, time: form.time },
+      { name: form.name, segmentId: form.segmentId, template: form.template, custom: labels.map((_, i) => form.custom[i] ?? ""), when: form.when, date: form.date, time: form.time },
       { method: "post", encType: "application/json" },
     );
 
   return (
     <s-page heading={t("Create campaign")}>
-      <s-paragraph color="subdued">{"Choose who gets it, what it says and when it goes out."}</s-paragraph>
+      <PageHead icon="megaphone" title={"Create campaign"} sub=<>Choose who gets it, what it says and when it goes out.</> back="/app/campaigns"
+        actions={
+          <button type="button" className="ph-cta" disabled={busy || !!locked || !templates.length || !segments.length} onClick={submit}>
+            <Icon name={form.when === "later" ? "gauge" : "megaphone"} size={16} />
+            {busy ? "Working…" : form.when === "later" ? "Schedule campaign" : "Send campaign"}
+          </button>
+        } />
       <s-link slot="breadcrumb-actions" href="/app/campaigns">Campaigns</s-link>
-      <s-button slot="primary-action" variant="primary" loading={busy} disabled={locked || !templates.length || !segments.length} onClick={submit}>
-        {form.when === "later" ? "Schedule campaign" : "Send campaign"}
-      </s-button>
 
-      {locked && <LockedBanner feature="Broadcast campaigns" plan="Standard" />}
-      {templateError && <s-banner tone="warning">{templateError}</s-banner>}
+      {locked && <LockedBanner feature="Broadcast campaigns" plan={locked} />}
+      {!connected && <s-banner tone="warning">Connect WhatsApp first: Settings → WhatsApp.</s-banner>}
       {!segments.length && (
         <s-banner tone="info" heading="Create a customer segment first">
           Campaigns go to a Shopify customer segment, for example “Purchased in the last 90 days”.
@@ -97,31 +112,34 @@ export default function NewCampaign() {
         </s-banner>
       )}
 
-      <s-section heading="Details">
+      <Section heading="Details" sub="Who gets it and which template">
         <s-stack gap="base">
           <s-text-field label="Campaign name" placeholder="Weekend sale" value={form.name} error={errors.name}
             details="Only you see this name." onInput={(e) => setForm({ ...form, name: val(e) })} />
           <s-select label="Send to" value={form.segmentId} error={errors.segmentId} disabled={!segments.length}
-            details="Only customers whose WhatsApp marketing consent is “Subscribed” receive it."
+            details="Only customers who signed up for WhatsApp offers receive it."
             onChange={(e) => setForm({ ...form, segmentId: val(e) })}>
             {segments.map((s) => <s-option key={s.id} value={s.id}>{s.name}</s-option>)}
           </s-select>
           <s-select label="Message template" value={form.template} error={errors.template} disabled={!templates.length}
-            details="Approved Marketing templates from WhatsApp Manager. They can use {{1}} for the first name."
-            onChange={(e) => setForm({ ...form, template: val(e) })}>
+            details="Ready-made messages approved by WhatsApp. The customer's name and your store name are filled in for you."
+            onChange={(e) => setForm({ ...form, template: val(e), custom: [] })}>
             {templates.length
-              ? templates.map((t) => <s-option key={t.key} value={t.key}>{`${t.name} (${t.language})`}</s-option>)
-              : <s-option value="">No approved Marketing templates yet</s-option>}
+              ? templates.map((t) => <s-option key={t.id} value={t.id}>{t.title}</s-option>)
+              : <s-option value="">No templates available yet</s-option>}
           </s-select>
+          {labels.map((l, i) => (
+            <s-text-field key={`${form.template}-${i}`} label={l} value={form.custom[i] ?? ""} error={errors[`custom${i}`]}
+              details="Shown in the message where the preview has this text."
+              onInput={(e) => { const custom = [...form.custom]; custom[i] = val(e); setForm({ ...form, custom }); }} />
+          ))}
         </s-stack>
-      </s-section>
+      </Section>
 
-      <s-section heading="Schedule">
+      <Section heading="Schedule" sub="Send now or pick a time in store time">
         <s-stack gap="base">
-          <s-choice-list label="When" values={[form.when]} onChange={(e) => setForm({ ...form, when: (e.currentTarget as unknown as { values: string[] }).values[0] })}>
-            <s-choice value="now">Send now</s-choice>
-            <s-choice value="later">Schedule for later</s-choice>
-          </s-choice-list>
+          <RadioGroup label="When" value={form.when} onChange={(v) => setForm({ ...form, when: v })}
+            options={[{ value: "now", label: "Send now" }, { value: "later", label: "Schedule for later" }]} />
           {form.when === "later" && (
             <>
               <s-stack direction="inline" gap="base">
@@ -133,16 +151,16 @@ export default function NewCampaign() {
             </>
           )}
         </s-stack>
-      </s-section>
+      </Section>
 
-      <s-section heading="Preview" slot="aside">
+      <Section heading="Preview" sub="What the customer sees on WhatsApp" slot="aside">
         <Phone name={storeName}>
-          {tpl ? <Bubble>{tpl.body.replace(/\{\{\s*1\s*\}\}/, "Ayesha")}</Bubble> : <PhoneNote>Pick a template to preview it.</PhoneNote>}
+          {tpl ? <Bubble buttons={tpl.buttons} footer={tpl.footer ?? undefined}>{previewText}</Bubble> : <PhoneNote>Pick a template to preview it.</PhoneNote>}
         </Phone>
-      </s-section>
-      <s-section heading="Billing" slot="aside">
+      </Section>
+      <Section heading="Billing" sub="Charged by Meta, not by this app" slot="aside">
         <s-paragraph>Meta bills Marketing messages per delivered message, on your WhatsApp Business account. Prices depend on the customer&apos;s country.</s-paragraph>
-      </s-section>
+      </Section>
     </s-page>
   );
 }

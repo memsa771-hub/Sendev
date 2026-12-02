@@ -3,24 +3,24 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { GRAPH_VERSION, getConnection } from "../whatsapp/config.server";
-import { listTemplates } from "../whatsapp/metaTemplates";
-import { getSettings, updateSettings } from "../whatsapp/settings.server";
-import { Empty, LockedBanner, checked, useT, useToast, val } from "../components/admin";
-import { Kpi, Kpis, Mfs } from "../components/mfs";
-import { hasFeature } from "../whatsapp/plans.server";
-import { cartHours } from "../whatsapp/logic";
-import { getCatalog } from "../whatsapp/platform.server";
+import { approvedTemplates } from "../lib/whatsapp/library.server";
+import { customLabels } from "../lib/whatsapp/library";
+import { getSettings, updateSettings } from "../lib/core/settings.server";
+import { LockedBanner, checked, useT, useToast, val } from "../components/admin";
+import { Badge, Empty, Kpi, Kpis, Mfs, PageHead, Section, Toggle } from "../components/mfs";
+import { lockedPlan } from "../lib/billing/plans.server";
+import { cartHours } from "../lib/core/logic";
+import { getCatalog } from "../lib/core/platform.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
   const shop = session.shop;
   const since = new Date(Date.now() - 30 * 86_400_000);
   const isRule = { startsWith: "rule:" };
-  const [s, rules, conn, cartDefaults, ruleHours, ruleSent, ruleScheduled, codReminders, cartsRecovered] = await Promise.all([
+  const [s, rules, list, cartDefaults, ruleHours, ruleSent, ruleScheduled, codReminders, cartsRecovered] = await Promise.all([
     getSettings(shop),
     db.automationRule.findMany({ where: { shop }, orderBy: { createdAt: "asc" } }),
-    getConnection(shop),
+    approvedTemplates(shop, "automation"),
     getCatalog("catalog_cart_hours"),
     getCatalog("catalog_rule_hours"),
     db.message.count({ where: { shop, type: isRule, status: { in: ["sent", "delivered", "read"] }, sentAt: { gte: since } } }),
@@ -28,22 +28,23 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     db.message.aggregate({ where: { shop, type: "cod_order_verification", createdAt: { gte: since } }, _sum: { remindersSent: true } }),
     db.checkout.count({ where: { shop, status: "recovered", abandonedAt: { gte: since } } }),
   ]);
-  const meta = conn ? await listTemplates({ ...conn, version: GRAPH_VERSION }).catch(() => []) : [];
-  const templates = meta
-    .filter((t) => t.status === "APPROVED" && new Set(t.components?.find((c) => c.type === "BODY")?.text?.match(/\{\{\d+\}\}/g) ?? []).size <= 3 && !t.components?.some((c) => c.type === "HEADER" && c.format !== "TEXT"))
-    .map((t) => ({ key: `${t.name}|${t.language}`, label: `${t.name} (${t.language})`, marketing: t.category === "MARKETING" }));
+  const templates = list.map((t) => ({ id: t.id, title: t.title, marketing: t.category === "MARKETING", custom: customLabels(t.vars) }));
+  // Rules show the template's name, even when it is no longer in the list.
+  const titles = Object.fromEntries(
+    (await db.libraryTemplate.findMany({ where: { id: { in: rules.flatMap((r) => (r.libraryTemplateId ? [r.libraryTemplateId] : [])) } }, select: { id: true, title: true } })).map((t) => [t.id, t.title]),
+  );
   return {
     s: {
       ruleVip: s.ruleVip, vipAmount: String(s.vipAmount),
       confirmEnabled: s.confirmEnabled, codReminders: s.retries > 0, cartStep1: s.cartStep1, cartStep2: s.cartStep2, cartStep3: s.cartStep3, reviewEnabled: s.reviewEnabled,
     },
     built: { retries: s.retries, wait: s.retryWaitHours, cartHours: cartHours(s, cartDefaults), cartDiscounts: s.cartDiscounts, reviewDays: s.reviewDelayDays },
-    rules: rules.map((r) => ({ id: r.id, name: r.name, trigger: r.trigger, field: r.field, op: r.op, value: r.value, action: r.action, template: r.template, tag: r.tag, delayHours: r.delayHours, active: r.active, lastError: r.lastError })),
+    rules: rules.map((r) => ({ id: r.id, name: r.name, trigger: r.trigger, field: r.field, op: r.op, value: r.value, action: r.action, template: r.libraryTemplateId ? titles[r.libraryTemplateId] ?? "a removed template" : null, tag: r.tag, delayHours: r.delayHours, active: r.active, lastError: r.lastError })),
     // Wait choices come from Ops > Configuration; a rule's current wait is always offered.
     waits: [...new Set([0, ...ruleHours, ...rules.map((r) => r.delayHours)])].sort((a, b) => a - b),
     results: { ruleSent, ruleScheduled, codReminders: codReminders._sum.remindersSent ?? 0, cartsRecovered },
     templates,
-    locked: !(await hasFeature(shop, "automations")),
+    locked: await lockedPlan(shop, "automations"),
   };
 };
 
@@ -52,7 +53,7 @@ const TRIGGERS = ["order_created", "order_tagged", "order_fulfilled"];
 export const action = async ({ request }: ActionFunctionArgs) => {
   const { session } = await authenticate.admin(request);
   const shop = session.shop;
-  const b = (await request.json()) as Record<string, string | boolean>;
+  const b = (await request.json()) as Record<string, string | boolean | string[]>;
   if (b.intent === "standard") {
     const amount = Number(b.vipAmount);
     if (!(amount > 0)) return { ok: false, message: "Enter an order value above 0" };
@@ -79,13 +80,23 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const action = String(b.action);
   const delayHours = action === "send" ? Number(b.delayHours ?? 0) : 0;
   if (!name) return { ok: false, message: "Give the rule a name" };
+  // Only values the form offers; anything else is a crafted request.
+  if (action !== "send" && action !== "tag") return { ok: false, message: "Choose what the rule does" };
+  if (b.field && !(String(b.field) in FIELD)) return { ok: false, message: "Choose a valid condition" };
+  if (b.field === "total" && !["gt", "lt"].includes(String(b.op))) return { ok: false, message: "Choose above or below" };
+  if (b.field === "total" && !Number.isFinite(Number(value))) return { ok: false, message: "Enter an amount" };
+  const tpl = action === "send" ? (await approvedTemplates(shop, "automation")).find((t) => t.id === b.template) : null;
+  if (action === "send" && !tpl) return { ok: false, message: "Choose a message template" };
+  const labels = tpl ? customLabels(tpl.vars) : [];
+  const custom = labels.map((_, i) => String((Array.isArray(b.custom) ? b.custom : [])[i] ?? "").trim().slice(0, 200));
+  const missing = labels.find((_, i) => !custom[i]);
+  if (missing) return { ok: false, message: `Enter the ${missing.toLowerCase()}` };
   if (!TRIGGERS.includes(String(b.trigger))) return { ok: false, message: "Choose when the rule runs" };
-  if (action === "send" && !b.template) return { ok: false, message: "Choose a message template" };
   if (action === "tag" && !String(b.tag ?? "").trim()) return { ok: false, message: "Enter the tag to add" };
   if (b.field && !value) return { ok: false, message: "Enter the condition value" };
   if (!Number.isInteger(delayHours) || delayHours < 0 || delayHours > 720) return { ok: false, message: "Choose how long to wait" };
   await db.automationRule.create({
-    data: { shop, name, trigger: String(b.trigger), field: String(b.field) || null, op: String(b.op) || null, value: value || null, action, template: action === "send" ? String(b.template) : null, tag: action === "tag" ? String(b.tag).trim() : null, delayHours },
+    data: { shop, name, trigger: String(b.trigger), field: String(b.field) || null, op: String(b.op) || null, value: value || null, action, libraryTemplateId: tpl?.id ?? null, customValues: JSON.stringify(custom), tag: action === "tag" ? String(b.tag).trim() : null, delayHours },
   });
   return { ok: true, message: "Rule created" };
 };
@@ -97,7 +108,7 @@ const TRIGGER_HELP: Record<string, string> = {
   order_fulfilled: "Runs when you fulfil an order. Only for customers who got a WhatsApp confirmation.",
 };
 const FIELD: Record<string, string> = { total: "Order value", tag: "Tag", city: "City", payment: "Payment" };
-const blank = { name: "", trigger: "order_created", field: "", op: "gt", value: "", action: "send", template: "", tag: "", delayHours: "0" };
+const blank = { name: "", trigger: "order_created", field: "", op: "gt", value: "", action: "send", template: "", custom: [] as string[], tag: "", delayHours: "0" };
 
 const hrs = (h: number) => `${h} hour${h === 1 ? "" : "s"}`;
 /** 0 -> "Right away", 48 -> "2 days", 6 -> "6 hours". */
@@ -111,22 +122,22 @@ const condition = (r: Condition) => {
   return `${(FIELD[r.field] ?? r.field).toLowerCase()} is ${r.value}`;
 };
 const thenText = (r: { action: string; tag: string | null; template: string | null; delayHours: number }) =>
-  r.action === "tag" ? `Add tag ${r.tag}` : `Send ${r.template?.split("|")[0] ?? "a template"}${r.delayHours ? `, ${waitLabel(r.delayHours).toLowerCase()} later` : ""}`;
+  r.action === "tag" ? `Add tag ${r.tag}` : `Send ${r.template ?? "a template"}${r.delayHours ? `, ${waitLabel(r.delayHours).toLowerCase()} later` : ""}`;
 
 export default function Automations() {
   const t = useT();
   const { s, built, rules, waits, results, templates, locked } = useLoaderData<typeof loader>();
   const f = useFetcher<typeof action>();
   const toast = useToast();
-  const [form, setForm] = useState({ ...blank, template: templates[0]?.key ?? "" });
+  const [form, setForm] = useState({ ...blank, template: templates[0]?.id ?? "" });
   const [tried, setTried] = useState(false);
-  const post = (data: Record<string, string | boolean>) => f.submit(data, { method: "post", encType: "application/json" });
+  const post = (data: Record<string, string | boolean | string[]>) => f.submit(data, { method: "post", encType: "application/json" });
 
   useEffect(() => {
     if (f.state !== "idle" || !f.data) return;
     toast(f.data.message, !f.data.ok);
     if (f.data.ok && f.data.message === "Rule created") {
-      setForm({ ...blank, template: templates[0]?.key ?? "" });
+      setForm({ ...blank, template: templates[0]?.id ?? "" });
       setTried(false);
     }
   }, [f.state, f.data]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -136,12 +147,13 @@ export default function Automations() {
     name: !form.name.trim() ? "Give the rule a name" : undefined,
     value: form.field && !form.value.trim() ? "Enter the condition value" : undefined,
     template: form.action === "send" && !form.template ? "Choose a message template" : undefined,
+    custom: form.action === "send" && templates.find((x) => x.id === form.template)?.custom.some((_, i) => !form.custom[i]?.trim()) ? "Fill in the template's text" : undefined,
     tag: form.action === "tag" && !form.tag.trim() ? "Enter the tag to add" : undefined,
   };
   const show = (k: keyof typeof problems) => (tried ? problems[k] : undefined);
-  const chosen = templates.find((x) => x.key === form.template);
+  const chosen = templates.find((x) => x.id === form.template);
   const when = `When ${TRIGGER[form.trigger].toLowerCase()}${form.field && form.value.trim() ? ` and ${condition({ ...form, value: form.value.trim() })}` : ""}`;
-  const summary = `${when} → ${thenText({ action: form.action, tag: form.tag.trim() || "…", template: form.template || null, delayHours: form.action === "send" ? Number(form.delayHours) : 0 })}`;
+  const summary = `${when} → ${thenText({ action: form.action, tag: form.tag.trim() || "…", template: chosen?.title ?? null, delayHours: form.action === "send" ? Number(form.delayHours) : 0 })}`;
 
   const Standard = ({ title, detail, children }: { title: string; detail: string; children: React.ReactNode }) => (
     <s-stack direction="inline" justifyContent="space-between" alignItems="center" gap="base">
@@ -152,8 +164,8 @@ export default function Automations() {
 
   return (
     <s-page heading={t("Automations")}>
-      <s-paragraph color="subdued">{"Rules that run by themselves when orders come in."}</s-paragraph>
-      {locked && <LockedBanner feature="Automation rules" plan="Basic" />}
+      <PageHead icon="zap" title={"Automations"} sub=<>Rules that run by themselves when orders come in.</> />
+      {locked && <LockedBanner feature="Automation rules" plan={locked} />}
       <Mfs>
         <Kpis>
           <Kpi hero label="Sent by your rules · 30 days" value={results.ruleSent.toLocaleString()} detail="messages from the rules below" />
@@ -163,19 +175,19 @@ export default function Automations() {
         </Kpis>
       </Mfs>
 
-      <s-section heading="Standard rules">
+      <Section heading="Standard rules" sub="On by default. Turn off any you don't want">
         <s-stack gap="base">
-          <s-paragraph color="subdued">Message automations are on by default. Turn off any you don&apos;t want. Retry and delivery settings come from Settings, so you set them once for every rule.</s-paragraph>
+          <s-paragraph color="subdued">COD reminders are set in Orders & COD and delivery mode in Settings → WhatsApp, so you set them once for every rule.</s-paragraph>
           <Standard title="Order placed → send confirmation" detail="The core message: every new order gets a WhatsApp confirmation. Turned on or off in Orders & COD.">
             <s-stack direction="inline" gap="base" alignItems="center">
-              <s-badge tone="info">Core</s-badge>
-              {s.confirmEnabled ? <s-badge tone="success">On</s-badge> : <s-badge tone="critical">Off</s-badge>}
+              <Badge tone="info">Core</Badge>
+              {s.confirmEnabled ? <Badge tone="yes">On</Badge> : <Badge tone="no">Off</Badge>}
               <s-button variant="tertiary" href="/app/cod">Settings</s-button>
             </s-stack>
           </Standard>
           {(
             [
-              ["codReminders", "COD with no reply → send a reminder", `${Math.max(built.retries, 1)} reminder(s), every ${built.wait} hours`, "/app/settings/reminders"],
+              ["codReminders", "COD with no reply → send a reminder", `${Math.max(built.retries, 1)} reminder(s), every ${built.wait} hours`, "/app/cod#reminders"],
               ["cartStep1", `Cart abandoned ${hrs(built.cartHours[0])} → reminder`, "A friendly nudge with a link back to the cart.", "/app/cod/cart"],
               ["cartStep2", `Cart abandoned ${hrs(built.cartHours[1])} → reminder`, built.cartDiscounts ? "Includes a single-use discount code for this customer." : "A second reminder with the cart link.", "/app/cod/cart"],
               ["cartStep3", `Cart abandoned ${hrs(built.cartHours[2])} → final reminder`, built.cartDiscounts ? "Last reminder with a bigger discount." : "Last reminder before the cart counts as lost.", "/app/cod/cart"],
@@ -187,21 +199,21 @@ export default function Automations() {
               <Standard title={title} detail={detail}>
                 <s-stack direction="inline" gap="base" alignItems="center">
                   <s-button variant="tertiary" href={href}>Settings</s-button>
-                  <s-switch label={title} labelAccessibilityVisibility="exclusive" checked={s[key]} onChange={(e) => post({ intent: "standard", ...s, [key]: checked(e) })} />
+                  <Toggle label={title} labelAccessibilityVisibility="exclusive" checked={s[key]} onChange={(e) => post({ intent: "standard", ...s, [key]: checked(e) })} />
                 </s-stack>
               </Standard>
             </s-stack>
           ))}
           <s-divider />
-          <s-switch label="High-value order → tag VIP" details="Adds a VIP tag to the order and to the customer in Shopify, so you can find VIP customers and target them in campaigns."
+          <Toggle label="High-value order → tag VIP" details="Adds a VIP tag to the order and to the customer in Shopify, so you can find VIP customers and target them in campaigns."
             checked={s.ruleVip} onChange={(e) => post({ intent: "standard", ...s, ruleVip: checked(e) })} />
           {s.ruleVip && (
             <s-number-field label="Order value above" value={s.vipAmount} min={1} onChange={(e) => post({ intent: "standard", ...s, vipAmount: val(e) })} />
           )}
         </s-stack>
-      </s-section>
+      </Section>
 
-      <s-section heading="Your rules" padding="none">
+      <Section heading="Your rules" sub="Custom rules you added" flush>
         {rules.length ? (
           <s-table>
             <s-table-header-row>
@@ -217,7 +229,7 @@ export default function Automations() {
                   <s-table-cell><s-stack gap="small-300"><s-text>{r.name}</s-text>{r.lastError && <s-text tone="critical">{r.lastError}</s-text>}</s-stack></s-table-cell>
                   <s-table-cell>{`${TRIGGER[r.trigger] ?? r.trigger}${r.field ? ` · ${condition(r)}` : ""}`}</s-table-cell>
                   <s-table-cell>{thenText(r)}</s-table-cell>
-                  <s-table-cell>{r.active ? <s-badge tone="success">Active</s-badge> : <s-badge>Inactive</s-badge>}</s-table-cell>
+                  <s-table-cell>{r.active ? <Badge tone="yes">Active</Badge> : <Badge>Inactive</Badge>}</s-table-cell>
                   <s-table-cell>
                     <s-stack direction="inline" gap="small">
                       <s-button variant="tertiary" onClick={() => post({ intent: "toggle", id: r.id, active: !r.active })}>{r.active ? "Turn off" : "Turn on"}</s-button>
@@ -229,11 +241,11 @@ export default function Automations() {
             </s-table-body>
           </s-table>
         ) : (
-          <Empty heading="No custom rules yet">Add a rule below, for example: two days after an order is fulfilled, send a how-to-use template.</Empty>
+          <Empty title="No custom rules yet">Add a rule below, for example: two days after an order is fulfilled, send a how-to-use template.</Empty>
         )}
-      </s-section>
+      </Section>
 
-      <s-section heading="Add a rule">
+      <Section heading="Add a rule" sub="When something happens to an order, send a template or add a tag">
         <s-stack gap="base">
           <s-text-field label="Rule name" value={form.name} error={show("name")} onInput={(e) => setForm({ ...form, name: val(e) })} />
           <s-select label="When" value={form.trigger} details={TRIGGER_HELP[form.trigger]} onChange={(e) => setForm({ ...form, trigger: val(e) })}>
@@ -270,10 +282,14 @@ export default function Automations() {
           {form.action === "send" ? (
             <>
               <s-select label="Template" value={form.template} disabled={!templates.length} error={show("template")}
-                details={chosen?.marketing ? "Marketing template: only sent to customers who opted in to WhatsApp marketing." : "Approved templates with up to three variables: name, order number, store."}
-                onChange={(e) => setForm({ ...form, template: val(e) })}>
-                {templates.length ? templates.map((x) => <s-option key={x.key} value={x.key}>{`${x.label}${x.marketing ? " · Marketing" : ""}`}</s-option>) : <s-option value="">No approved templates yet</s-option>}
+                details={chosen?.marketing ? "Offer message: only sent to customers who signed up for WhatsApp offers." : "Ready-made messages approved by WhatsApp. Name, order number and store are filled in for you."}
+                onChange={(e) => setForm({ ...form, template: val(e), custom: [] })}>
+                {templates.length ? templates.map((x) => <s-option key={x.id} value={x.id}>{`${x.title}${x.marketing ? " · Offer" : ""}`}</s-option>) : <s-option value="">No templates available yet</s-option>}
               </s-select>
+              {chosen?.custom.map((l, i) => (
+                <s-text-field key={`${chosen.id}-${i}`} label={l} value={form.custom[i] ?? ""} error={tried && !form.custom[i]?.trim() ? `Enter the ${l.toLowerCase()}` : undefined}
+                  onInput={(e) => { const custom = [...form.custom]; custom[i] = val(e); setForm({ ...form, custom }); }} />
+              ))}
               <s-select label="Wait before sending" value={form.delayHours} onChange={(e) => setForm({ ...form, delayHours: val(e) })}>
                 {waits.map((h) => <s-option key={h} value={String(h)}>{waitLabel(h)}</s-option>)}
               </s-select>
@@ -284,10 +300,10 @@ export default function Automations() {
           <s-banner tone="info">{summary}</s-banner>
           <s-stack direction="inline" justifyContent="end">
             <s-button variant="primary" loading={f.state !== "idle"}
-              onClick={() => { setTried(true); if (!Object.values(problems).some(Boolean)) post({ intent: "create", ...form }); }}>Add rule</s-button>
+              onClick={() => { setTried(true); if (!Object.values(problems).some(Boolean)) post({ intent: "create", ...form, custom: chosen?.custom.map((_, i) => form.custom[i] ?? "") ?? [] }); }}>Add rule</s-button>
           </s-stack>
         </s-stack>
-      </s-section>
+      </Section>
     </s-page>
   );
 }

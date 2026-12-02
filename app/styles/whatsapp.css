@@ -1,15 +1,45 @@
-/* WhatsApp phone preview: the only custom-styled element; everything else is Polaris. */
-.wa-phone{max-width:340px;margin:0 auto;border-radius:28px;padding:7px;background:#1c1f1e;box-shadow:0 12px 32px -16px rgba(0,0,0,.45)}
-.wa-in{border-radius:22px;overflow:hidden;background:#efeae2}
-.wa-h{background:#008069;color:#fff;display:flex;align-items:center;gap:10px;padding:12px 14px;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
-.wa-av{width:30px;height:30px;border-radius:50%;background:#dfe5e7;color:#54656f;display:grid;place-items:center;font-size:11px;font-weight:600}
-.wa-n{font-size:13.5px;font-weight:600}
-.wa-s{font-size:11px;opacity:.85}
-.wa-b{padding:14px 10px 16px;display:flex;flex-direction:column;gap:8px;min-height:180px;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
-.wa-msg{align-self:flex-start;max-width:88%;display:flex;flex-direction:column;gap:2px}
-.wa-msg.out{align-self:flex-end}
-.wa-bub{background:#fff;border-radius:8px;padding:7px 9px 5px;font-size:13px;line-height:1.42;color:#111b21;box-shadow:0 1px .5px rgba(11,20,26,.13);white-space:pre-line;overflow-wrap:anywhere}
-.wa-msg.out .wa-bub{background:#d9fdd3}
-.wa-tm{font-size:10.5px;color:#667781;text-align:end;margin-top:2px}
-.wa-btn{background:#fff;border-radius:8px;text-align:center;font-size:13px;font-weight:500;color:#027eb5;padding:8px;box-shadow:0 1px .5px rgba(11,20,26,.13)}
-.wa-note{align-self:center;font-size:11px;background:#fff5c4;color:#54656f;padding:4px 9px;border-radius:7px;text-align:center}
+/* WhatsApp phone preview: what the customer sees. Real WhatsApp colors on purpose (the customer's phone
+   doesn't follow the store's color scheme). Everything is scoped under .wa-phone. */
+.wa-phone{max-width:330px;margin:0 auto;border-radius:34px;padding:8px;background:#111416;
+  box-shadow:0 0 0 1px #2a2f33,0 18px 40px -18px rgba(0,0,0,.55);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wa-phone .wa-in{position:relative;border-radius:27px;overflow:hidden;background:#efeae2;display:flex;flex-direction:column}
+
+/* status bar + chat header */
+.wa-phone .wa-sb{display:flex;justify-content:space-between;align-items:center;padding:8px 18px 2px;background:#008069;color:#fff;font-size:11px;font-weight:600}
+.wa-phone .wa-sb i{display:inline-block;width:18px;height:9px;border:1.5px solid rgba(255,255,255,.9);border-radius:3px;position:relative}
+.wa-phone .wa-sb i::after{content:"";position:absolute;inset:1px 4px 1px 1px;background:#fff;border-radius:1px}
+.wa-phone .wa-h{display:flex;align-items:center;gap:8px;padding:6px 10px 10px 6px;background:#008069;color:#fff}
+.wa-phone .wa-h svg{flex:none}
+.wa-phone .wa-av{position:relative;width:34px;height:34px;border-radius:50%;background:#dfe5e7;color:#54656f;display:grid;place-items:center;font-size:12px;font-weight:700;flex:none}
+.wa-phone .wa-av b{position:absolute;right:-2px;bottom:-2px;width:13px;height:13px;border-radius:50%;background:#25d366;border:2px solid #008069;display:grid;place-items:center}
+.wa-phone .wa-who{flex:1;min-width:0}
+.wa-phone .wa-n{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wa-phone .wa-s{font-size:11px;opacity:.85}
+.wa-phone .wa-ic{display:flex;gap:14px;opacity:.95}
+
+/* chat body with the WhatsApp doodle-like wallpaper */
+.wa-phone .wa-b{display:flex;flex-direction:column;gap:6px;min-height:220px;padding:10px 10px 14px;
+  background-color:#efeae2;
+  background-image:radial-gradient(rgba(0,0,0,.045) 1.2px,transparent 1.3px),radial-gradient(rgba(0,0,0,.03) 1px,transparent 1.1px);
+  background-size:20px 20px,12px 12px;background-position:0 0,6px 8px}
+.wa-phone .wa-day{align-self:center;margin:2px 0 4px;padding:3px 10px;border-radius:7px;background:#fff;color:#54656f;font-size:11px;box-shadow:0 1px .5px rgba(11,20,26,.13)}
+
+/* message: bubble + quick-reply buttons share one width */
+.wa-phone .wa-msg{align-self:flex-start;display:flex;flex-direction:column;gap:2px;width:fit-content;max-width:86%;min-width:62%}
+.wa-phone .wa-msg.out{align-self:flex-end;min-width:0}
+.wa-phone .wa-bub{position:relative;background:#fff;border-radius:8px;padding:6px 8px 4px 9px;font-size:13.5px;line-height:1.4;color:#111b21;
+  box-shadow:0 1px .5px rgba(11,20,26,.13);white-space:pre-line;overflow-wrap:anywhere}
+.wa-phone .wa-msg.out .wa-bub{background:#d9fdd3}
+.wa-phone .wa-b>.wa-msg:not(.out):first-of-type .wa-bub,.wa-phone .wa-day+.wa-msg:not(.out) .wa-bub{border-top-left-radius:0}
+.wa-phone .wa-b>.wa-msg:not(.out):first-of-type .wa-bub::before,.wa-phone .wa-day+.wa-msg:not(.out) .wa-bub::before{content:"";position:absolute;top:0;left:-7px;width:8px;height:10px;background:#fff;clip-path:polygon(100% 0,0 0,100% 100%)}
+.wa-phone .wa-tm{display:flex;justify-content:flex-end;align-items:center;gap:3px;margin-top:1px;font-size:10.5px;color:#667781}
+.wa-phone .wa-foot{margin-top:4px;font-size:12px;color:#667781}
+.wa-phone .wa-tick{color:#53bdeb;letter-spacing:-2.5px;font-size:11px}
+.wa-phone .wa-btn{display:flex;align-items:center;justify-content:center;gap:6px;background:#fff;border-radius:8px;padding:9px 8px;font-size:13.5px;font-weight:500;color:#027eb5;box-shadow:0 1px .5px rgba(11,20,26,.13)}
+.wa-phone .wa-btn svg{flex:none}
+.wa-phone .wa-note{align-self:center;font-size:11px;background:#fff5c4;color:#54656f;padding:4px 9px;border-radius:7px;text-align:center}
+
+/* input bar */
+.wa-phone .wa-f{display:flex;align-items:center;gap:6px;padding:6px 6px 10px;background:#efeae2}
+.wa-phone .wa-input{flex:1;display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;border-radius:999px;background:#fff;color:#8696a0;font-size:13px;box-shadow:0 1px .5px rgba(11,20,26,.1)}
+.wa-phone .wa-mic{width:36px;height:36px;border-radius:50%;background:#00a884;color:#fff;display:grid;place-items:center;flex:none}

@@ -2,10 +2,11 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Link, useFetcher, useLoaderData } from "react-router";
 import db from "../db.server";
 import { audit, requireOps } from "../ops.server";
-import { extendPlan, planStatus } from "../whatsapp/plans.server";
-import { PLANS } from "../whatsapp/plans";
-import { updateSettings } from "../whatsapp/settings.server";
+import { extendPlan, planStatus } from "../lib/billing/plans.server";
+import { PLANS } from "../lib/billing/plans";
+import { updateSettings } from "../lib/core/settings.server";
 import { Badge, PageHead, When, num } from "../components/ui";
+import { billingEvent } from "../lib/billing/pricing.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { role } = await requireOps(request, false, true);
@@ -47,6 +48,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     if (v && !(PLANS as string[]).includes(v)) return { ok: false, message: "Unknown plan" };
     await updateSettings(shop, { planOverride: v || null }, { type: "admin", id: actor });
     await audit(actor, "plan_override", shop, v || "removed");
+    await billingEvent({ shop, type: "plan_override", plan: v || null, detail: v ? `Plan set to ${v} by support` : "Plan override removed", actor });
     return { ok: true, message: v ? `${shop} moved to ${v}.` : `${shop} is back on its Shopify plan.` };
   }
   if (form.get("intent") === "extend") {

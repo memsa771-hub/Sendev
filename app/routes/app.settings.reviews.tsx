@@ -2,8 +2,9 @@ import { useEffect } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
-import { getSettings, updateSettings } from "../whatsapp/settings.server";
+import { getSettings, updateSettings } from "../lib/core/settings.server";
 import { FormSaveBar, checked, useDraft, useToast, val, useT } from "../components/admin";
+import { PageHead, Section, Toggle } from "../components/mfs";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
@@ -38,12 +39,13 @@ export default function Reviews() {
 
   return (
     <s-page heading={t("Reviews & cross-sell")}>
-      <s-link slot="breadcrumb-actions" href="/app/settings">Settings</s-link>
+      <PageHead icon="star" title={"Reviews & cross-sell"} sub={"Ask happy customers for a review after their order arrives."} back="/app/automations" />
+      <s-link slot="breadcrumb-actions" href="/app/automations">Automations</s-link>
       <FormSaveBar id="reviews-save" open={dirty} saving={f.state !== "idle"} onDiscard={discard}
         onSave={() => f.submit(s, { method: "post", encType: "application/json" })} />
-      <s-section heading="Review request">
+      <Section heading="Review request" sub="Asks customers for feedback once the order has arrived">
         <s-stack gap="base">
-          <s-switch label="Ask for feedback after shipping" checked={s.reviewEnabled} details="Customers get “Loved it” and “Not happy” buttons. Unhappy replies go to your Inbox." onChange={(e) => set({ reviewEnabled: checked(e) })} />
+          <Toggle label="Ask for feedback after shipping" checked={s.reviewEnabled} details="Customers get “Loved it” and “Not happy” buttons. Unhappy replies go to your Inbox." onChange={(e) => set({ reviewEnabled: checked(e) })} />
           <s-select label="Send after shipping" details="Count the delivery time in: the order should have arrived by then." value={s.reviewDelayDays} disabled={!s.reviewEnabled} onChange={(e) => set({ reviewDelayDays: val(e) })}>
             <s-option value="3">3 days</s-option>
             <s-option value="5">5 days</s-option>
@@ -52,10 +54,10 @@ export default function Reviews() {
           </s-select>
           <s-url-field label="Review page link" value={s.reviewUrl} disabled={!s.reviewEnabled} error={f.data?.error ?? undefined} details="Sent to customers who tap “Loved it”." onInput={(e) => set({ reviewUrl: val(e) })} />
         </s-stack>
-      </s-section>
-      <s-section heading="Cross-sell">
-        <s-switch label="Suggest products to happy customers" checked={s.crossSell} disabled={!s.reviewEnabled} details="Adds up to three live products from your store." onChange={(e) => set({ crossSell: checked(e) })} />
-      </s-section>
+      </Section>
+      <Section heading="Cross-sell" sub="Product suggestions for customers who loved their order">
+        <Toggle label="Suggest products to happy customers" checked={s.crossSell} disabled={!s.reviewEnabled} details="Adds up to three live products from your store." onChange={(e) => set({ crossSell: checked(e) })} />
+      </Section>
     </s-page>
   );
 }

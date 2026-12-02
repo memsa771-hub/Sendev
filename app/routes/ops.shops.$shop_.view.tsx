@@ -3,8 +3,8 @@ import type { LoaderFunctionArgs } from "react-router";
 import { Link, useLoaderData } from "react-router";
 import db from "../db.server";
 import { audit, requireOps } from "../ops.server";
-import { planOf } from "../whatsapp/plans.server";
-import { cartRecovery, codOutcomes, whatsappFunnel } from "../whatsapp/analytics.server";
+import { planOf } from "../lib/billing/plans.server";
+import { cartRecovery, codOutcomes, whatsappFunnel } from "../lib/reports/analytics.server";
 import { PageHead } from "../components/ui";
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
@@ -28,7 +28,6 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     ["Auto-cancel", s.cancelAfterHours ? `${s.cancelAfterHours} hours` : "Off"],
     ["Reminders", `${s.retries}, every ${s.retryWaitHours} hours`],
     ["Cart steps", [s.cartStep1, s.cartStep2, s.cartStep3].map((x) => (x ? "On" : "Off")).join(" / ")],
-    ["Customer language", s.language],
     ["Message style", s.messageStyle],
     ["Delivery priority", s.deliveryPriority],
   ];

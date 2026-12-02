@@ -1,6 +1,6 @@
 // Submits the app's WhatsApp templates to Meta for approval, then prints their status.
 // Usage: npm run whatsapp:templates   (the Templates page in the app has the same button)
-import { listTemplates, submitMissingTemplates } from "../app/whatsapp/metaTemplates.ts";
+import { listTemplates, submitMissingTemplates } from "../app/lib/whatsapp/metaTemplates.ts";
 
 process.loadEnvFile(".env");
 const { WHATSAPP_BUSINESS_ACCOUNT_ID: wabaId, WHATSAPP_ACCESS_TOKEN: accessToken } = process.env;

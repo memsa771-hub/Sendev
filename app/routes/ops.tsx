@@ -28,7 +28,7 @@ const NAV: { group: string; items: { to: string; label: string; icon: string; bi
     { to: "/ops/billing", label: "Billing", icon: "M2 7h20v10H2zM2 11h20", billing: true },
     { to: "/ops/plans", label: "Plans & pricing", icon: "M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8zM7.5 7.5h.01", billing: true },
   ] },
-  { group: "Messaging", items: [{ to: "/ops/templates", label: "Template review", icon: "M4 4h16v12H7l-3 4z" }] },
+  { group: "Messaging", items: [{ to: "/ops/templates", label: "Templates", icon: "M4 4h16v12H7l-3 4z" }] },
   {
     group: "Settings",
     items: [

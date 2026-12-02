@@ -2,8 +2,9 @@ import { useEffect } from "react";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
-import { getSettings, updateSettings } from "../whatsapp/settings.server";
+import { getSettings, updateSettings } from "../lib/core/settings.server";
 import { FormSaveBar, checked, useDraft, useT, useToast, val } from "../components/admin";
+import { PageHead, Section, Toggle } from "../components/mfs";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
@@ -34,37 +35,38 @@ export default function DataFilters() {
   }, [f.state, f.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <s-page heading={t("Analytics data")}>
-      <s-link slot="breadcrumb-actions" href="/app/settings">Settings</s-link>
+    <s-page heading={t("Report filters")}>
+      <PageHead icon="filter" title={"Report filters"} sub={"Choose which orders count in Analytics."} back="/app/analytics" />
+      <s-link slot="breadcrumb-actions" href="/app/analytics">Analytics</s-link>
       <FormSaveBar id="data-save" open={dirty} saving={f.state !== "idle"} onDiscard={discard}
         onSave={() => f.submit(s, { method: "post", encType: "application/json" })} />
 
-      <s-section heading="Which orders count">
+      <Section heading="Which orders count" sub="Orders left out here are left out of every report">
         <s-stack gap="base">
-          <s-switch label="Leave out test orders" checked={s.excludeTestOrders}
+          <Toggle label="Leave out test orders" checked={s.excludeTestOrders}
             details="Shopify's own reports leave them out. Most orders on a development store are test orders."
             onChange={(e) => set({ excludeTestOrders: checked(e) })} />
-          <s-switch label="Leave out cancelled orders" checked={s.excludeCancelled}
+          <Toggle label="Leave out cancelled orders" checked={s.excludeCancelled}
             onChange={(e) => set({ excludeCancelled: checked(e) })} />
         </s-stack>
-      </s-section>
+      </Section>
 
-      <s-section heading="Sales amount">
+      <Section heading="Sales amount" sub="The amount reports show for each order">
         <s-select label="Show sales as" value={s.salesMeasure} onChange={(e) => set({ salesMeasure: val(e) })}
           details="Both use the order's current amount, after discounts, refunds and edits.">
           <s-option value="total">Total sales, including tax and shipping</s-option>
           <s-option value="net">Net sales, before tax and shipping</s-option>
         </s-select>
-      </s-section>
+      </Section>
 
-      <s-section heading="How the numbers are made" slot="aside">
+      <Section heading="How the numbers are made" sub="Where each report gets its data" slot="aside">
         <s-unordered-list>
           <s-list-item>Sales, customer and product reports come from your Shopify orders, by the day the order was placed, in your store&apos;s time zone.</s-list-item>
           <s-list-item>WhatsApp, COD and cart numbers come from this app&apos;s message log.</s-list-item>
           <s-list-item>Shopify counts a refund on the day it happens, so a past day can differ slightly from Shopify after a later refund.</s-list-item>
           <s-list-item>Reports go back up to 60 days, the history Shopify allows apps by default.</s-list-item>
         </s-unordered-list>
-      </s-section>
+      </Section>
     </s-page>
   );
 }

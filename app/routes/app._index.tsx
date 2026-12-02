@@ -1,23 +1,26 @@
 import { useEffect } from "react";
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { useFetcher, useLoaderData, useNavigate } from "react-router";
+import { Link, useFetcher, useLoaderData, useLocation, useNavigate } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { GRAPH_VERSION, getConnection } from "../whatsapp/config.server";
-import { getPhoneInfo, type PhoneInfo } from "../whatsapp/cloudApi.server";
-import { formatMoney } from "../whatsapp/logic";
-import { listTemplates } from "../whatsapp/metaTemplates";
-import { TEMPLATES } from "../whatsapp/templates";
-import { getSettings } from "../whatsapp/settings.server";
-import { getShopPlan } from "../whatsapp/shop.server";
-import { hasFeature, planStatus } from "../whatsapp/plans.server";
+import { GRAPH_VERSION, getConnection } from "../lib/whatsapp/config.server";
+import { getPhoneInfo, type PhoneInfo } from "../lib/whatsapp/cloudApi.server";
+import { formatMoney } from "../lib/core/logic";
+import { listTemplates } from "../lib/whatsapp/metaTemplates";
+import { TEMPLATES } from "../lib/whatsapp/templates";
+import { getSettings } from "../lib/core/settings.server";
+import { getShopPlan, getShopTimezone } from "../lib/shopify/shop.server";
+import { loadMessageLog } from "../lib/reports/messageLog.server";
+import { planStatus } from "../lib/billing/plans.server";
+import { PLANS } from "../lib/billing/plans";
 import { openAdmin, useToast, useT } from "../components/admin";
-import { Badge, Card, Kpi, Kpis, Mfs, MoreLink, StatList, type BadgeTone } from "../components/mfs";
+import { Card, Icon, Mfs, MoreLink, type BadgeTone } from "../components/mfs";
+import { MessageLog } from "../components/MessageLog";
+import { dayLabel } from "../components/ui";
 
 // Dashboard. Layout follows Shopify's app-home guidance (status → setup → metrics) and what COD/WhatsApp
-// apps show first: outcomes and money, and which automations are live. Order and message tables live
-// in Settings → WhatsApp → Logs.
+// apps show first: outcomes and money, then the message log (Watix-style filters).
 
 const CONFIRM_TYPES = ["order_confirmation", "cod_order_verification"];
 const REACHED = ["sent", "delivered", "read"];
@@ -31,7 +34,8 @@ const DAY = 86_400_000;
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
-  const asked = Number(new URL(request.url).searchParams.get("days"));
+  const query = new URL(request.url).searchParams;
+  const asked = Number(query.get("days"));
   const days = RANGES.includes(asked) ? asked : 30;
   const since = new Date(Date.now() - days * DAY);
   const before = new Date(Date.now() - 2 * days * DAY);
@@ -39,41 +43,26 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     getSettings(shop), getConnection(shop), getShopPlan(shop, admin), planStatus(shop), db.wabaConnection.count({ where: { shop } }),
   ]);
 
-  const [phone, meta, confirmations, previous, recovered, sentByType, features] = await Promise.all([
+  const [phone, meta, confirmations, previous, recovered, log] = await Promise.all([
     conn ? getPhoneInfo(conn) : null,
     conn ? listTemplates({ ...conn, version: GRAPH_VERSION }).catch(() => null) : null,
     db.message.findMany({ where: { shop, type: { in: CONFIRM_TYPES }, createdAt: { gte: since } }, select: { type: true, status: true, reply: true } }),
-    db.message.findMany({ where: { shop, type: { in: CONFIRM_TYPES }, createdAt: { gte: before, lt: since } }, select: { type: true, reply: true } }),
+    db.message.findMany({ where: { shop, type: { in: CONFIRM_TYPES }, createdAt: { gte: before, lt: since } }, select: { type: true, status: true, reply: true } }),
     db.checkout.findMany({ where: { shop, status: "recovered", abandonedAt: { gte: since } }, select: { total: true, currency: true } }),
-    db.message.groupBy({ by: ["type", "status"], where: { shop, createdAt: { gte: since } }, _count: true }),
-    Promise.all([hasFeature(shop, "cart"), hasFeature(shop, "selfservice"), hasFeature(shop, "campaigns")]),
+    conn ? getShopTimezone(shop, admin).then((tz) => loadMessageLog(shop, query, tz, 25)) : null,
   ]);
-  const [hasCart, hasReviews, hasCampaigns] = features;
 
   // --- Headline numbers ---
   const cod = confirmations.filter((m) => m.type === "cod_order_verification");
-  const confirmedOf = (list: { type: string; reply: string | null }[]) => list.filter((m) => m.type === "order_confirmation" || m.reply === "confirm").length;
+  // Prepaid confirmations count once they reached the customer; COD ones once the customer tapped Confirm.
+  const confirmedOf = (list: { type: string; status: string; reply: string | null }[]) =>
+    list.filter((m) => (m.type === "order_confirmation" && REACHED.includes(m.status)) || m.reply === "confirm").length;
   const nowConfirmed = confirmedOf(confirmations);
   const prevConfirmed = confirmedOf(previous);
   const count = (r: string) => cod.filter((m) => m.reply === r).length;
   const decided = cod.filter((m) => m.reply && m.reply !== "store_cancelled").length;
   const stopped = count("cancel") + count("no_reply");
   const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
-
-  // --- Automations and their results ---
-  const sent = (pred: (type: string) => boolean) => sentByType.filter((r) => pred(r.type) && REACHED.includes(r.status)).reduce((a, r) => a + r._count, 0);
-  const read = (pred: (type: string) => boolean) => sentByType.filter((r) => pred(r.type) && r.status === "read").reduce((a, r) => a + r._count, 0);
-  const isConfirm = (t: string) => t === "order_confirmation";
-  const isCod = (t: string) => t === "cod_order_verification";
-  const campaigns = new Set(sentByType.filter((r) => r.type.startsWith("campaign:")).map((r) => r.type));
-  const automations = [
-    { name: "Order confirmation", on: settings.confirmEnabled, href: "/app/cod", result: `${sent(isConfirm).toLocaleString()} sent · ${pct(read(isConfirm), sent(isConfirm))}% read` },
-    { name: "COD verification", on: settings.confirmEnabled && settings.codVerify, href: "/app/cod", result: `${sent(isCod).toLocaleString()} sent · ${pct(decided, cod.length)}% answered` },
-    { name: "Shipping updates", on: settings.confirmEnabled, href: "/app/automations", result: `${sent((t) => t === "order_shipped").toLocaleString()} shipped messages` },
-    { name: "Cart recovery", on: hasCart && (settings.cartStep1 || settings.cartStep2 || settings.cartStep3), locked: !hasCart && "Basic plan", href: "/app/cod/cart", result: `${sent((t) => t.startsWith("cart_")).toLocaleString()} reminders · ${recovered.length} recovered` },
-    { name: "Review requests", on: hasReviews && settings.reviewEnabled, locked: !hasReviews && "Standard plan", href: "/app/settings/reviews", result: `${sent((t) => t === "review_request").toLocaleString()} sent` },
-    { name: "Campaigns", on: hasCampaigns, locked: !hasCampaigns && "Standard plan", href: "/app/campaigns", result: `${campaigns.size} campaign${campaigns.size === 1 ? "" : "s"} · ${sent((t) => t.startsWith("campaign:")).toLocaleString()} messages` },
-  ];
 
   // --- What needs the merchant ---
   const appTemplates = [...new Set(Object.values(TEMPLATES).filter((t) => t.category !== "AUTHENTICATION").map((t) => t.name))];
@@ -83,24 +72,24 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const usedPct = planInfo.limit ? (planInfo.used / planInfo.limit) * 100 : 0;
   const banner =
     phone?.quality_rating === "RED" ? { tone: "critical", heading: "Your WhatsApp quality rating is low", body: "Meta may limit your messages. Campaigns are paused until it recovers. Check what customers are blocking or reporting.", href: "/app/settings/whatsapp", cta: "View connection" }
-    : rejected.length ? { tone: "critical", heading: `Meta rejected ${rejected.length} message template${rejected.length === 1 ? "" : "s"}`, body: "Those messages can't be sent until a new version is approved.", href: "/app/settings/templates", cta: "Review templates" }
+    : rejected.length ? { tone: "critical", heading: `WhatsApp rejected ${rejected.length} message template${rejected.length === 1 ? "" : "s"}`, body: "Those messages can't be sent until WhatsApp approves a new version. Our team handles this; contact us if it lasts more than a day.", href: "/app/settings/templates", cta: "View templates" }
     : usedPct >= 80 && usedPct < 100 ? { tone: "warning", heading: `You've used ${Math.round(usedPct)}% of your ${planInfo.plan} plan's messages`, body: "When they run out, new messages stop until you choose a plan.", href: "/app/settings/plan", cta: "View plans" }
     : phone?.quality_rating === "YELLOW" ? { tone: "warning", heading: "Your WhatsApp quality rating is medium", body: "Fewer customers blocking or reporting your messages keeps it up.", href: "/app/settings/whatsapp", cta: "View connection" }
     : null;
 
   // --- Setup guide: at most 5 steps, ticked automatically ---
   const done = new Set(JSON.parse(settings.setupDone) as number[]);
-  const coreApproved = meta ? ["order_confirmation", "cod_order_verification"].every((n) => templateState(n) === "APPROVED") : false;
+  const coreApproved = meta ? [TEMPLATES.order_confirmation.name, TEMPLATES.cod_order_verification.name].every((n) => templateState(n) === "APPROVED") : false;
   const steps = [
-    { key: "templates", title: "Get your message templates approved", desc: "Meta reviews every template before it can be sent. This usually takes a few minutes.", done: coreApproved, href: "/app/settings/templates", cta: "Review templates" },
+    { key: "templates", title: "Wait for your messages to be approved", desc: "WhatsApp checks every message before it can be sent. Our team handles this; it usually takes a few minutes to a few hours.", done: coreApproved, href: "/app/settings/templates", cta: "View status" },
     { key: "cod", title: "Choose how orders are confirmed", desc: "Turn on confirmations and pick what happens when a COD customer says no.", done: done.has(STEP_COD) || confirmations.length > 0, href: "/app/cod", cta: "Set up" },
     { key: "test", title: "Send yourself a test message", desc: "Check that messages arrive on your phone.", done: done.has(STEP_TEST), href: "/app/settings/whatsapp#test", cta: "Send test" },
     ...(plan.plus || plan.dev
-      ? [{ key: "checkout", title: "Ask for WhatsApp opt-in at checkout", desc: "Add the opt-in checkbox in the checkout editor, so you can send cart reminders and campaigns.", done: done.has(STEP_CHECKOUT), href: "admin:/settings/checkout/editor", cta: "Open checkout editor" }]
+      ? [{ key: "checkout", title: "Ask customers at checkout if they want WhatsApp offers", desc: "Add the “Send me offers on WhatsApp” checkbox in the checkout editor, so you can send cart reminders and campaigns.", done: done.has(STEP_CHECKOUT), href: "admin:/settings/checkout/editor", cta: "Open checkout editor" }]
       : []),
     ...(planInfo.devStore || planInfo.override
       ? []
-      : [{ key: "plan", title: "Choose a plan", desc: `You're on ${planInfo.plan}${planInfo.endsAt ? ` until ${planInfo.endsAt.toLocaleDateString()}` : ""}. Pick a plan for more messages and features.`, done: planInfo.plan !== "Free", href: "/app/settings/plan", cta: "View plans" }]),
+      : [{ key: "plan", title: "Choose a plan", desc: `You're on ${planInfo.plan}${planInfo.endsAt ? ` until ${dayLabel(planInfo.endsAt, true)}` : ""}. Pick a plan for more messages and features.`, done: planInfo.plan !== "Free", href: "/app/settings/plan", cta: "View plans" }]),
   ];
 
   return {
@@ -122,7 +111,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       recovered: formatMoney(String(recovered.reduce((a, c) => a + c.total, 0)), recovered[0]?.currency ?? ""),
       recoveredCarts: recovered.length,
     },
-    automations,
+    log,
   };
 };
 
@@ -154,7 +143,7 @@ const CONNECT_STEPS: [string, string][] = [
   ["A phone number for WhatsApp", "It must not be active on the WhatsApp or WhatsApp Business phone app; remove it there first. Meta sends a code to it by SMS or call."],
   ["Your store's display name", "The name customers see on your messages. Meta reviews it, usually within a day."],
   ["A payment method in Meta", "Meta bills WhatsApp conversation fees to you directly, separately from this app's plan."],
-  ["Connect, then approve your messages", "Press Connect with Meta, then submit the message templates in Settings → Templates. Messages go out once Meta approves them."],
+  ["Connect, then wait for approval", "Press Connect with Meta. Your messages are sent to WhatsApp for approval automatically, and go out once approved."],
 ];
 
 function ConnectCard() {
@@ -175,23 +164,79 @@ function ConnectCard() {
   );
 }
 
-function ConnectionCard({ ownNumber, phone }: { ownNumber: boolean; phone: PhoneInfo | null }) {
+type Usage = { plan: string; used: number; limit: number | null; endsAt: string | null };
+
+const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "WA";
+
+/** WhatsApp-style header: the business chat bar (avatar, name, online, number) over the chat wallpaper,
+ *  with the account facts as message bubbles. */
+function Hero({ ownNumber, phone, usage, days, onDays }: { ownNumber: boolean; phone: PhoneInfo | null; usage: Usage; days: number; onDays: (n: number) => void }) {
   const quality = phone?.quality_rating ? QUALITY[phone.quality_rating] : undefined;
+  const pct = usage.limit ? Math.min(100, (usage.used / usage.limit) * 100) : null;
+  const live = !phone?.status || phone.status === "CONNECTED";
+  const name = phone?.verified_name ?? "Your WhatsApp Business";
   return (
-    <Card title="WhatsApp connection" sub="Official WhatsApp Cloud API" action={<MoreLink to="/app/settings/whatsapp">Manage</MoreLink>} pad>
-      {phone ? (
-        <StatList rows={[
-          ["Status", phone.status && phone.status !== "CONNECTED" ? <Badge tone="hold">{phone.status.toLowerCase()}</Badge> : <Badge tone="yes">Connected</Badge>],
-          ["Number", <span key="n" className="mono">{phone.display_phone_number ?? "—"}</span>],
-          ["Display name", phone.verified_name ?? "—"],
-          ["Quality rating", quality ? <Badge tone={quality[0]}>{quality[1]}</Badge> : "Not rated yet"],
-          ["Daily limit", phone.messaging_limit_tier ? LIMITS[phone.messaging_limit_tier] ?? phone.messaging_limit_tier : "—"],
-          ["Account", ownNumber ? "Your own WhatsApp number" : "The app's shared number"],
-        ]} />
-      ) : (
-        <p className="muted">Connected, but Meta didn&apos;t answer just now, so the number&apos;s details can&apos;t be shown.</p>
-      )}
-    </Card>
+    <section className="wa-hero">
+      <header className="wa-bar">
+        <span className="wa-avatar lg" aria-hidden>{initials(name)}</span>
+        <div className="wa-who">
+          <div className="wa-name">{name}<span className="wa-verified" title="Official WhatsApp Cloud API"><Icon name="check" size={11} /></span></div>
+          <div className="wa-sub"><span className={`dot-live${live ? "" : " off"}`} />{live ? "online" : phone?.status?.toLowerCase() ?? "offline"} · <span className="mono">{phone?.display_phone_number ?? "no number"}</span> · {ownNumber ? "your own number" : "shared number"}</div>
+        </div>
+        <div className="wa-actions">
+          <div className="wa-seg" role="tablist" aria-label="Date range">
+            {RANGES.map((n) => <button key={n} type="button" role="tab" aria-selected={days === n} className={days === n ? "on" : ""} onClick={() => onDays(n)}>{`${n} days`}</button>)}
+          </div>
+          <Link className="wa-cta" to="/app/campaigns/new"><Icon name="plus" size={16} />New campaign</Link>
+        </div>
+      </header>
+      <div className="wa-wall">
+        <div className="bubble in">
+          <div className="bubble-l"><Icon name="star" size={14} />Quality rating</div>
+          <div className="bubble-v"><span className={`qdot q-${quality?.[0] ?? "none"}`} />{quality ? quality[1] : "Not rated yet"}</div>
+          <div className="bubble-d">Based on how customers react <span className="ts">✓✓</span></div>
+        </div>
+        <div className="bubble in">
+          <div className="bubble-l"><Icon name="gauge" size={14} />Daily limit</div>
+          <div className="bubble-v">{phone?.messaging_limit_tier ? LIMITS[phone.messaging_limit_tier] ?? phone.messaging_limit_tier : "—"}</div>
+          <div className="bubble-d">Set by Meta <span className="ts">✓✓</span></div>
+        </div>
+        <div className="bubble out">
+          <div className="bubble-l"><Icon name="wallet" size={14} />{`${usage.plan} plan`}</div>
+          <div className="bubble-v num">{usage.used.toLocaleString()}<span>{usage.limit ? ` / ${usage.limit.toLocaleString()} messages` : " messages sent"}</span></div>
+          {pct != null && <div className="bmeter" aria-label={`${Math.round(pct)}% of messages used`}><span style={{ width: `${Math.max(2, pct)}%` }} /></div>}
+          <div className="bubble-d"><Link to="/app/settings/plan">{usage.plan === PLANS[PLANS.length - 1] ? "View plan" : "Upgrade plan"}</Link><span className="ts">✓✓</span></div>
+        </div>
+        <div className="bubble out">
+          <div className="bubble-l"><Icon name="message" size={14} />Connection</div>
+          <div className="bubble-v">Official Cloud API</div>
+          <div className="bubble-d"><Link to="/app/settings/whatsapp">Manage connection</Link><span className="ts">✓✓</span></div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** One metric card with a tinted icon. */
+function Metric({ icon, label, value, children, tone = "brand" }: { icon: string; label: string; value: string; children?: React.ReactNode; tone?: "brand" | "yes" | "no" | "info" }) {
+  return (
+    <div className={`mcard t-${tone}`}>
+      <div className="mcard-h"><span className="mcard-ic"><Icon name={icon} size={18} /></span><span className="mcard-l">{label}</span></div>
+      <div className="mcard-v num">{value}</div>
+      {children && <div className="mcard-d">{children}</div>}
+    </div>
+  );
+}
+
+/** COD outcomes as one stacked bar with a legend. */
+function CodBar({ b }: { b: { confirm: number; change: number; cancel: number; none: number } }) {
+  const parts: [string, number, string][] = [["Confirmed", b.confirm, "yes"], ["Talk to agent", b.change, "info"], ["Cancelled", b.cancel, "no"], ["No reply", b.none, "mute"]];
+  const total = parts.reduce((a, [, n]) => a + n, 0);
+  return (
+    <>
+      <div className="stack" aria-hidden>{total ? parts.map(([l, n, c]) => n > 0 && <span key={l} className={c} style={{ flexGrow: n }} />) : <span className="mute" style={{ flexGrow: 1 }} />}</div>
+      <div className="stack-l">{parts.map(([l, n, c]) => <span key={l}><i className={c} />{l} <b>{n}</b></span>)}</div>
+    </>
   );
 }
 
@@ -200,6 +245,7 @@ export default function Dashboard() {
   const d = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const navigate = useNavigate();
+  const location = useLocation(); // keeps the message log filters when the date range changes
   const toast = useToast();
   const doneCount = d.steps.filter((s) => s.done).length;
   const usedPct = d.usage.limit ? (d.usage.used / d.usage.limit) * 100 : null;
@@ -210,8 +256,8 @@ export default function Dashboard() {
   }, [fetcher.state, fetcher.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const planCard = (
-    <Card title="Plan and messages" sub={d.usage.endsAt ? `${d.usage.plan} plan · until ${new Date(d.usage.endsAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}` : `${d.usage.plan} plan`}
-      action={<MoreLink to="/app/settings/plan">{d.usage.plan === "Business" ? "View plan" : "Upgrade"}</MoreLink>} pad>
+    <Card title="Plan and messages" sub={d.usage.endsAt ? `${d.usage.plan} plan · until ${dayLabel(d.usage.endsAt)}` : `${d.usage.plan} plan`}
+      action={<MoreLink to="/app/settings/plan">{d.usage.plan === PLANS[PLANS.length - 1] ? "View plan" : "Upgrade"}</MoreLink>} pad>
       <div className="kpi-v" style={{ marginTop: 0 }}>
         {d.usage.used.toLocaleString()}
         <span className="faint" style={{ fontSize: 14, fontWeight: 500 }}>{d.usage.limit ? ` / ${d.usage.limit.toLocaleString()}` : " sent"}</span>
@@ -222,9 +268,7 @@ export default function Dashboard() {
   );
 
   return (
-    <s-page heading={t("Dashboard")}>
-      <s-button slot="primary-action" variant="primary" href="/app/campaigns/new">New campaign</s-button>
-      <s-button slot="secondary-actions" href="/app/settings/logs">Message logs</s-button>
+    <s-page heading={t("Dashboard")} inlineSize="large">
 
       {d.banner && (
         <s-banner tone={d.banner.tone as "critical"} heading={d.banner.heading}>
@@ -241,12 +285,8 @@ export default function Dashboard() {
           </div>
         ) : (
           <>
-            <div className="between">
-              <p className="muted" style={{ margin: 0 }}>Order confirmation, COD verification and cart recovery over WhatsApp.</p>
-              <div className="seg" role="tablist" aria-label="Date range">
-                {[7, 30, 90].map((n) => <button key={n} type="button" role="tab" aria-selected={d.days === n} className={d.days === n ? "on" : ""} onClick={() => navigate(`?days=${n}`, { replace: true })}>{`${n} days`}</button>)}
-              </div>
-            </div>
+            <Hero ownNumber={d.ownNumber} phone={d.phone} usage={d.usage} days={d.days}
+              onDays={(n) => { const q = new URLSearchParams(location.search); q.set("days", String(n)); navigate(`?${q}`, { replace: true, preventScrollReset: true }); }} />
 
             {d.showSetup && doneCount < d.steps.length && (
               <Card title="Finish setup" sub={`${doneCount} of ${d.steps.length} steps done`}
@@ -272,30 +312,23 @@ export default function Dashboard() {
               </Card>
             )}
 
-            <Kpis>
-              <Kpi hero label={`Orders confirmed · ${range}`} value={d.kpis.confirmed.toLocaleString()}
-                detail={d.kpis.change == null ? "on WhatsApp" : <><span className={d.kpis.change >= 0 ? "up" : "bad"}>{d.kpis.change >= 0 ? "▲" : "▼"} {Math.abs(d.kpis.change)}%</span> vs previous {range}</>} />
-              <Kpi label="COD confirmation rate" value={`${d.kpis.confirmRate}%`}
-                detail={`${d.kpis.breakdown.confirm} confirmed · ${d.kpis.breakdown.change} changed · ${d.kpis.breakdown.cancel} cancelled · ${d.kpis.breakdown.none} no reply`} />
-              <Kpi label="Unwanted orders stopped" value={d.kpis.stopped.toLocaleString()} detail={`${d.kpis.stoppedPct}% of COD orders cancelled before shipping`} />
-              <Kpi label="Cart revenue recovered" value={d.kpis.recovered} detail={`${d.kpis.recoveredCarts} cart${d.kpis.recoveredCarts === 1 ? "" : "s"} recovered`} />
-            </Kpis>
-
-            <Card title="Automations" sub={`What ran in the last ${range}`} action={<MoreLink to="/app/automations">Manage</MoreLink>}>
-              {d.automations.map((a) => (
-                <div className="auto" key={a.name}>
-                  <span className="auto-n">{a.name}</span>
-                  {a.locked ? <Badge>{a.locked}</Badge> : a.on ? <Badge tone="yes">Live</Badge> : <Badge>Off</Badge>}
-                  <span className="auto-r faint">{a.on ? a.result : a.locked ? "Not on your plan" : "Turned off"}</span>
-                  <MoreLink to={a.href}>{a.on ? "Settings" : "Turn on"}</MoreLink>
-                </div>
-              ))}
-            </Card>
-
-            <div className="grid g2e">
-              <ConnectionCard ownNumber={d.ownNumber} phone={d.phone} />
-              {planCard}
+            <div className="mgrid">
+              <Metric icon="check" label="Orders confirmed" value={d.kpis.confirmed.toLocaleString()} tone="yes">
+                {d.kpis.change == null ? `on WhatsApp in the last ${range}` : <><span className={`trend ${d.kpis.change >= 0 ? "up" : "down"}`}>{d.kpis.change >= 0 ? "▲" : "▼"} {Math.abs(d.kpis.change)}%</span> vs previous {range}</>}
+              </Metric>
+              <Metric icon="percent" label="COD confirmation rate" value={`${d.kpis.confirmRate}%`}>
+                <CodBar b={d.kpis.breakdown} />
+              </Metric>
+              <Metric icon="shield" label="Unwanted orders stopped" value={d.kpis.stopped.toLocaleString()} tone="no">
+                {`${d.kpis.stoppedPct}% of COD orders cancelled before shipping`}
+              </Metric>
+              <Metric icon="cart" label="Cart revenue recovered" value={d.kpis.recovered} tone="info">
+                {`${d.kpis.recoveredCarts} cart${d.kpis.recoveredCarts === 1 ? "" : "s"} recovered`}
+              </Metric>
             </div>
+
+            {d.log && <MessageLog data={d.log} />}
+
           </>
         )}
       </Mfs>

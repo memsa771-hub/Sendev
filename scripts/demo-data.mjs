@@ -5,7 +5,12 @@
 import { PrismaClient } from "@prisma/client";
 
 const db = new PrismaClient();
-const shop = process.argv[3] || "mfs-dev-aqwbkerj.myshopify.com";
+// The store: given on the command line, else the one the app is installed on (dev store).
+const shop = process.argv[3] || process.env.PREVIEW_SHOP || (await db.session.findFirst({ where: { isOnline: false }, select: { shop: true } }))?.shop;
+if (!shop) {
+  console.error("No installed store found. Pass the shop domain: npm run demo:seed -- <shop>.myshopify.com");
+  process.exit(1);
+}
 const ORDER = "gid://shopify/Order/9000";
 const PHONE = "9230000";
 const day = 86_400_000;

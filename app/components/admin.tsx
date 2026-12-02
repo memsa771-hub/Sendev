@@ -8,27 +8,51 @@ import { translate } from "../i18n";
 
 export function Phone({ name, children }: { name: string; children: ReactNode }) {
   const initials = name.split(/[\s-]+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
+  const line = { fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round" } as const;
   return (
-    <div className="wa-phone" aria-label="WhatsApp preview">
+    <div className="wa-phone" role="img" aria-label={`WhatsApp preview of a message from ${name}`}>
       <div className="wa-in">
-        <div className="wa-h">
-          <div className="wa-av">{initials}</div>
-          <div><div className="wa-n">{name}</div><div className="wa-s">Business account</div></div>
+        <div className="wa-sb" aria-hidden><span>9:41</span><i /></div>
+        <div className="wa-h" aria-hidden>
+          <svg viewBox="0 0 24 24" width="20" height="20" {...line}><path d="M15 18l-6-6 6-6" /></svg>
+          <div className="wa-av">{initials}<b><svg viewBox="0 0 24 24" width="8" height="8" {...line} strokeWidth={4}><path d="M20 6 9 17l-5-5" /></svg></b></div>
+          <div className="wa-who"><div className="wa-n">{name}</div><div className="wa-s">Business account</div></div>
+          <div className="wa-ic">
+            <svg viewBox="0 0 24 24" width="18" height="18" {...line}><path d="M15 10l5-3v10l-5-3M3 7h12v10H3z" /></svg>
+            <svg viewBox="0 0 24 24" width="17" height="17" {...line}><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2" /></svg>
+          </div>
         </div>
-        <div className="wa-b">{children}</div>
+        <div className="wa-b">
+          <div className="wa-day">Today</div>
+          {children}
+        </div>
+        <div className="wa-f" aria-hidden>
+          <div className="wa-input">
+            <svg viewBox="0 0 24 24" width="18" height="18" {...line}><circle cx="12" cy="12" r="9" /><path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 10h.01M15 10h.01" /></svg>
+            Message
+          </div>
+          <div className="wa-mic"><svg viewBox="0 0 24 24" width="17" height="17" {...line}><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg></div>
+        </div>
       </div>
     </div>
   );
 }
 
-export function Bubble(props: { children: ReactNode; time?: string; out?: boolean; buttons?: string[] }) {
+const replyIcon = (
+  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+  </svg>
+);
+
+export function Bubble(props: { children: ReactNode; time?: string; out?: boolean; buttons?: string[]; footer?: string }) {
   return (
     <div className={`wa-msg ${props.out ? "out" : ""}`}>
       <div className="wa-bub">
         {props.children}
-        <div className="wa-tm">{props.time ?? "9:41 AM"}</div>
+        {props.footer && <div className="wa-foot">{props.footer}</div>}
+        <div className="wa-tm">{props.time ?? "9:41 AM"}{props.out && <span className="wa-tick" aria-label="Read">✓✓</span>}</div>
       </div>
-      {props.buttons?.map((b) => <div key={b} className="wa-btn">{b}</div>)}
+      {props.buttons?.map((b) => <div key={b} className="wa-btn">{replyIcon}{b}</div>)}
     </div>
   );
 }
@@ -56,16 +80,6 @@ const MESSAGE_STATUS: Record<string, [Tone, string]> = {
 export function MessageStatus({ status }: { status: string }) {
   const [tone, label] = MESSAGE_STATUS[status] ?? ["neutral", status];
   return <s-badge tone={tone}>{label}</s-badge>;
-}
-
-export function TemplateStatus({ s }: { s: string }) {
-  if (s === "APPROVED") return <s-badge tone="success">Approved</s-badge>;
-  if (s === "PENDING" || s === "IN_APPEAL") return <s-badge tone="warning">In review</s-badge>;
-  if (s === "NOT_SUBMITTED") return <s-badge>Not submitted</s-badge>;
-  if (s === "FAILED") return <s-badge tone="critical">Not accepted</s-badge>;
-  if (s === "FLAGGED") return <s-badge tone="warning">Internal review</s-badge>;
-  if (s === "REJECTED") return <s-badge tone="critical">Rejected</s-badge>;
-  return <s-badge tone="caution">{s.charAt(0) + s.slice(1).toLowerCase()}</s-badge>;
 }
 
 // ---------- Forms: Shopify's contextual save bar ----------

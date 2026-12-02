@@ -64,15 +64,6 @@ export function Opt(props: { on: boolean; onClick: () => void; title: string; de
   );
 }
 
-/** Sent · delivered · read · replied, as four little bars. */
-export function Track({ s }: { s: string }) {
-  return (
-    <span className="track" aria-label="Sent, delivered, read, replied">
-      {[...s].map((c, i) => <i key={i} className={c} />)}
-    </span>
-  );
-}
-
 export function Phone({ name, children }: { name: string; children: ReactNode }) {
   const initials = name.split(/\s+/).map((w) => w[0]).join("").slice(0, 2).toUpperCase();
   return (
@@ -104,13 +95,6 @@ export function Bubble(props: { children: ReactNode; time?: string; out?: boolea
   );
 }
 
-/** Brand color schemes from the design (CSS in app/styles/mfs.css: .scheme-<key>). */
-export const SCHEMES: Record<string, { name: string; tag: string; tone: Tone; desc: string; color: string }> = {
-  teal: { name: "Trust Teal", tag: "Recommended", tone: "brand", desc: "Calm and safe. The default for the moment a shopper confirms.", color: "#12755A" },
-  blue: { name: "Confidence Blue", tag: "Corporate", tone: "", desc: "Reads as bank-grade trust. Cooler and more formal than teal.", color: "#2557B8" },
-  amber: { name: "Growth Amber", tag: "Use with care", tone: "hold", desc: "Warm and energetic, but reads as promotional at the confirm moment.", color: "#A85A12" },
-  hc: { name: "High-Contrast Accessibility", tag: "Best contrast", tone: "yes", desc: "Darker teal-green for low-vision and older shoppers.", color: "#0A5440" },
-};
 
 /** Fills {{1}}, {{2}} … with values, for previews. */
 /** Fills {{n}} with sample values; a missing value stays visible as {{n}}. */
@@ -132,6 +116,10 @@ export function When({ at, date }: { at: string | number | Date; date?: boolean 
   useEffect(() => setText(d.toLocaleString(undefined, opts)), [d.getTime(), date]); // eslint-disable-line react-hooks/exhaustive-deps
   return <time dateTime={d.toISOString()} title={d.toISOString()}>{text}</time>;
 }
+
+/** A short calendar date ("Dec 24" or "Dec 24, 2026") that renders identically on the server and in every browser. */
+export const dayLabel = (at: string | number | Date, year = false) =>
+  new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", ...(year ? { year: "numeric" } : {}), timeZone: "UTC" });
 
 /** Numbers with thousands separators that look the same on the server and in every browser. */
 export const num = (n: number) => n.toLocaleString("en-US");

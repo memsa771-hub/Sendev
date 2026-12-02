@@ -46,7 +46,9 @@ export function isPreview(request: Request) {
 }
 
 async function previewAdmin() {
-  const shop = process.env.PREVIEW_SHOP || "mfs-dev-aqwbkerj.myshopify.com";
+  // The dev store to preview: PREVIEW_SHOP, else the store the app was installed on during `shopify app dev`.
+  const shop = process.env.PREVIEW_SHOP || (await prisma.session.findFirst({ where: { isOnline: false }, select: { shop: true } }))?.shop;
+  if (!shop) throw new Response("Preview needs an installed dev store. Run `shopify app dev` once, or set PREVIEW_SHOP.", { status: 500 });
   const { admin, session } = await shopify.unauthenticated.admin(shop);
   const billing = {
     check: async () => ({ hasActivePayment: false, oneTimePurchases: [], appSubscriptions: [] }),
@@ -63,5 +65,4 @@ export const authenticate = {
 };
 export const unauthenticated = shopify.unauthenticated;
 export const login = shopify.login;
-export const registerWebhooks = shopify.registerWebhooks;
 export const sessionStorage = shopify.sessionStorage;

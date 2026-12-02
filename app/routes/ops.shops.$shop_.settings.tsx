@@ -4,7 +4,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Link, useFetcher, useLoaderData } from "react-router";
 import db from "../db.server";
 import { audit, requireOps } from "../ops.server";
-import { getSettings, updateSettings } from "../whatsapp/settings.server";
+import { getSettings, updateSettings } from "../lib/core/settings.server";
 import { PageHead, ShopTabs } from "../components/ui";
 
 type Field = { key: string; label: string; kind: "bool" | "int" | "num" | "text" | "select"; min?: number; max?: number; options?: [string, string][]; help?: string };
@@ -15,7 +15,7 @@ const GROUPS: { title: string; fields: Field[] }[] = [
     fields: [
       { key: "confirmEnabled", label: "Send order confirmations", kind: "bool" },
       { key: "codVerify", label: "COD orders get Confirm / Cancel buttons", kind: "bool" },
-      { key: "cancelOnNo", label: "Cancel the order when the customer taps No", kind: "bool" },
+      { key: "cancelOnNo", label: "Cancel the order when the customer taps Cancel", kind: "bool" },
       { key: "cancelAfterHours", label: "Auto-cancel after no reply (hours, 0 = never)", kind: "int", min: 0, max: 720 },
       { key: "retries", label: "COD reminders", kind: "int", min: 0, max: 10 },
       { key: "retryWaitHours", label: "Hours between reminders", kind: "int", min: 1, max: 168 },
@@ -51,7 +51,6 @@ const GROUPS: { title: string; fields: Field[] }[] = [
   {
     title: "Messages and delivery",
     fields: [
-      { key: "language", label: "Customer message language", kind: "select", options: [["en", "English"], ["ur", "Urdu"], ["ar", "Arabic"]] },
       { key: "messageStyle", label: "Message style", kind: "select", options: [["friendly", "Friendly"], ["professional", "Professional"], ["concise", "Concise"]] },
       { key: "deliveryPriority", label: "Delivery priority", kind: "select", options: [["high", "High"], ["normal", "Normal"], ["cost", "Cost-saving"]] },
       { key: "ownerPhone", label: "Owner phone for the weekly AI digest", kind: "text" },
@@ -74,10 +73,11 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const s = await db.shopSettings.findUnique({ where: { shop } });
   if (!s) throw new Response("Unknown shop", { status: 404 });
   const rules = await db.automationRule.findMany({ where: { shop }, orderBy: { createdAt: "asc" } });
+  const titles = Object.fromEntries((await db.libraryTemplate.findMany({ select: { id: true, title: true } })).map((t) => [t.id, t.title]));
   const values = Object.fromEntries(FIELDS.map((f) => [f.key, (s as Record<string, unknown>)[f.key] ?? null])) as Record<string, string | number | boolean | null>;
   return {
     role, shop, values,
-    rules: rules.map((r) => ({ id: r.id, name: r.name, trigger: r.trigger, action: r.action, template: r.template, tag: r.tag, delayHours: r.delayHours, active: r.active, lastError: r.lastError })),
+    rules: rules.map((r) => ({ id: r.id, name: r.name, trigger: r.trigger, action: r.action, template: r.libraryTemplateId ? titles[r.libraryTemplateId] ?? "a removed template" : null, tag: r.tag, delayHours: r.delayHours, active: r.active, lastError: r.lastError })),
   };
 };
 
@@ -178,7 +178,7 @@ export default function ShopSettingsPage() {
             <tr key={x.id}>
               <td>{x.name}{x.lastError && <div className="small" style={{ color: "var(--no)" }}>{x.lastError}</div>}</td>
               <td className="small">{x.trigger.replace("order_", "Order ")}</td>
-              <td className="small">{x.action === "tag" ? `Add tag ${x.tag}` : `Send ${x.template?.split("|")[0]}${x.delayHours ? ` after ${x.delayHours}h` : ""}`}</td>
+              <td className="small">{x.action === "tag" ? `Add tag ${x.tag}` : `Send ${x.template ?? "a template"}${x.delayHours ? ` after ${x.delayHours}h` : ""}`}</td>
               <td className="small">{x.active ? "Active" : "Off"}</td>
               <td className="r"><div className="row" style={{ gap: 6, justifyContent: "flex-end" }}>
                 <button className="btn sm ghost" disabled={ro} onClick={() => r.submit({ intent: "rule", id: x.id, name: x.name, active: String(!x.active) }, { method: "post" })}>{x.active ? "Turn off" : "Turn on"}</button>

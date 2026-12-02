@@ -5,11 +5,11 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Link, useFetcher, useLoaderData } from "react-router";
 import db from "../db.server";
 import { audit, requireOps } from "../ops.server";
-import { addBonusMessages, endPlan, extendPlan, grantPlan, planStatus, recordManualPayment } from "../whatsapp/plans.server";
-import { FEATURES, billingEvent, getPlanCatalog, getSale, offerFor } from "../whatsapp/pricing.server";
-import { FEATURE_LABEL, PLANS, type Feature, type PlanName } from "../whatsapp/plans";
-import { freeQuestions } from "../whatsapp/ai.server";
-import { getSettings, updateSettings } from "../whatsapp/settings.server";
+import { addBonusMessages, endPlan, extendPlan, grantPlan, planStatus, recordManualPayment } from "../lib/billing/plans.server";
+import { FEATURES, billingEvent, getPlanCatalog, getSale, offerFor } from "../lib/billing/pricing.server";
+import { FEATURE_LABEL, PLANS, type Feature, type PlanName } from "../lib/billing/plans";
+import { freeQuestions } from "../lib/ai/ai.server";
+import { getSettings, updateSettings } from "../lib/core/settings.server";
 import { Badge, PageHead, ShopTabs, When, num } from "../components/ui";
 
 const SOURCE: Record<string, string> = {

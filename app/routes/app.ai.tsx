@@ -3,14 +3,16 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { hasFeature } from "../whatsapp/plans.server";
-import { ask, freeQuestions, wallet } from "../whatsapp/ai.server";
-import { PROVIDERS, PROVIDER_ORDER, isProvider, platformKey, validateKey } from "../whatsapp/aiProviders.server";
-import { detectProvider } from "../whatsapp/aiKeys";
-import { encrypt } from "../whatsapp/crypto.server";
-import { getSettings, updateSettings } from "../whatsapp/settings.server";
-import { normalizePhone } from "../whatsapp/logic";
-import { Empty, val, useT } from "../components/admin";
+import { hasFeature, requiredPlan } from "../lib/billing/plans.server";
+import { ask, freeQuestions, wallet } from "../lib/ai/ai.server";
+import { PROVIDERS, PROVIDER_ORDER, isProvider, platformKey, validateKey } from "../lib/ai/aiProviders.server";
+import { detectProvider } from "../lib/ai/aiKeys";
+import { encrypt } from "../lib/core/crypto.server";
+import { getSettings, updateSettings } from "../lib/core/settings.server";
+import { normalizePhone } from "../lib/core/logic";
+import { val, useT } from "../components/admin";
+import { Empty, PageHead, Section, StatList } from "../components/mfs";
+import { dayLabel } from "../components/ui";
 
 const CHIPS = [
   "How are COD confirmations doing this month?",
@@ -63,7 +65,7 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<Result> =
     return { kind: "message", ok: true, message: `${PROVIDERS[provider].label} key saved` };
   }
   if (b.intent === "phone") {
-    if (!(await hasFeature(shop, "ai"))) return { kind: "message", ok: false, message: "The weekly digest is on the Business plan" };
+    if (!(await hasFeature(shop, "ai"))) return { kind: "message", ok: false, message: `The weekly digest is on the ${await requiredPlan("ai")} plan` };
     const phone = b.phone ? normalizePhone(b.phone) : null;
     if (b.phone && !phone) return { kind: "message", ok: false, message: "Enter the number with country code" };
     await updateSettings(shop, { ownerPhone: phone });
@@ -128,10 +130,10 @@ export default function AiCommand() {
   if (d.locked) {
     return (
       <s-page heading={t("AI Command")}>
-        <s-paragraph color="subdued">{"Ask questions about your store and this app in plain language."}</s-paragraph>
-        <s-section>
-          <Empty heading="AI Command is turned off for this store">Contact support if you&apos;d like it turned back on.</Empty>
-        </s-section>
+        <PageHead icon="spark" title={"AI Command"} sub=<>Ask questions about your store and this app in plain language.</> />
+        <Section flush>
+          <Empty title="AI Command is turned off for this store">Contact support if you&apos;d like it turned back on.</Empty>
+        </Section>
       </s-page>
     );
   }
@@ -147,7 +149,7 @@ export default function AiCommand() {
 
   return (
     <s-page heading={t("AI Command")}>
-      <s-paragraph color="subdued">{"Ask about your store's results, your sales, or how to use this app."}</s-paragraph>
+      <PageHead icon="spark" title={"AI Command"} sub=<>Ask about your store&apos;s results, your sales, or how to use this app.</> />
 
       {outOfFree && (
         <s-banner tone="warning" heading={d.freeAvailable ? `You've used all ${d.limit} free questions` : "Add your own API key to start"}>
@@ -155,10 +157,13 @@ export default function AiCommand() {
         </s-banner>
       )}
 
-      <s-section heading="Ask about your store">
+      <Section heading="Ask about your store" sub="Answers use your live store data and the app guide">
         <s-stack gap="base">
           <s-stack direction="inline" gap="small">
-            {CHIPS.map((c) => <s-button key={c} variant="tertiary" disabled={outOfFree} onClick={() => { setQ(c); send("ask", { question: c }); }}>{c}</s-button>)}
+            {CHIPS.map((c) => (
+              <button key={c} type="button" className="chip" disabled={outOfFree} style={outOfFree ? { opacity: 0.5, cursor: "default" } : undefined}
+                onClick={() => { setQ(c); send("ask", { question: c }); }}>{c}</button>
+            ))}
           </s-stack>
           <s-text-field label="Your question" labelAccessibilityVisibility="exclusive" placeholder="Ask about COD, sales, carts, campaigns, or how to set something up"
             value={q} onInput={(e) => setQ(val(e))} />
@@ -175,31 +180,35 @@ export default function AiCommand() {
           )}
           {res?.kind === "message" && <s-banner tone={res.ok ? "success" : "critical"}>{res.message}</s-banner>}
         </s-stack>
-      </s-section>
+      </Section>
 
       {d.digest && (
-        <s-section heading="Latest weekly digest">
+        <Section heading="Latest weekly digest" sub={dayLabel(d.digest.at, true)}>
           <s-paragraph>{d.digest.text}</s-paragraph>
-          <s-text color="subdued">{new Date(d.digest.at).toLocaleDateString()}</s-text>
-        </s-section>
+        </Section>
       )}
 
-      <s-section heading="Usage" slot="aside">
-        <s-stack gap="small">
-          {d.ownKey ? (
-            <s-text color="subdued">{`Using your own ${d.ownKey} key, so there's no limit. Your AI company bills you directly.`}</s-text>
-          ) : (
-            <>
-              <s-progress value={(Math.min(d.used, d.limit) / d.limit) * 100} max={100} accessibilityLabel="Free questions used" />
-              <s-text color="subdued">{`${d.used} of ${d.limit} free questions used · ${left} left`}</s-text>
-            </>
-          )}
-        </s-stack>
-      </s-section>
+      <Section heading="Usage" sub={d.ownKey ? "No limit with your own key" : "Free questions included with your plan"} slot="aside">
+        {d.ownKey ? (
+          <s-text color="subdued">{`Using your own ${d.ownKey} key, so there's no limit. Your AI company bills you directly.`}</s-text>
+        ) : (
+          <>
+            <StatList rows={[["Free questions used", `${d.used} of ${d.limit}`], ["Left", left]]} />
+            {(() => {
+              const pct = (Math.min(d.used, d.limit) / d.limit) * 100;
+              return (
+                <div className={`meter${pct >= 100 ? " full" : pct >= 80 ? " warn" : ""}`} role="progressbar" aria-label="Free questions used" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100}>
+                  <span style={{ width: `${Math.max(2, pct)}%` }} />
+                </div>
+              );
+            })()}
+          </>
+        )}
+      </Section>
 
-      <s-section heading="Your own API key" slot="aside">
+      <Section heading="Your own API key" sub="Optional until your free questions run out" slot="aside">
         <s-stack gap="small">
-          <s-paragraph color="subdued">Optional until your free questions run out. Use a key from any of these.</s-paragraph>
+          <s-paragraph color="subdued">Use a key from any of these.</s-paragraph>
           <s-select label="AI company" value={chosen} onChange={(e) => setProvider(val(e))}>
             <s-option value="">Choose…</s-option>
             {d.providers.map((p) => <s-option key={p.id} value={p.id}>{p.label}</s-option>)}
@@ -210,15 +219,15 @@ export default function AiCommand() {
           </s-button>
           {d.ownKey && <s-text color="subdued">{`Saved: ${d.ownKey}`}</s-text>}
         </s-stack>
-      </s-section>
+      </Section>
 
       {d.digestOn && (
-        <s-section heading="Weekly digest on WhatsApp" slot="aside">
+        <Section heading="Weekly digest on WhatsApp" sub="A short summary of your week, sent to you" slot="aside">
           <s-stack gap="small">
             <s-text-field label="Your WhatsApp number" placeholder="+92 300 1234567" value={phone} onInput={(e) => setPhone(val(e))} />
             <s-button loading={busy} onClick={() => send("phone", { phone })}>Save number</s-button>
           </s-stack>
-        </s-section>
+        </Section>
       )}
     </s-page>
   );

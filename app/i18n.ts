@@ -5,16 +5,16 @@ export const RTL = ["ar", "ur", "he", "fa"];
 
 const STRINGS: Record<string, Record<string, string>> = {
   ar: {
-    Home: "الرئيسية", Dashboard: "لوحة التحكم", Inbox: "صندوق الوارد", "Orders & COD": "الطلبات والدفع عند الاستلام", Automations: "الأتمتة", "Cart recovery": "استرداد السلة", Campaigns: "الحملات",
-    Templates: "القوالب", WhatsApp: "واتساب", Logs: "السجلات", Analytics: "التحليلات", "AI Command": "مساعد الذكاء الاصطناعي", Settings: "الإعدادات", "Message log": "سجل الرسائل", "Create campaign": "إنشاء حملة",
-    "Customer preview": "معاينة العميل", "WhatsApp connection": "اتصال واتساب", "Reminders & delivery": "التذكيرات والتسليم", "Customer self-service": "الخدمة الذاتية للعملاء",
-    "Reviews & cross-sell": "التقييمات والبيع المتقاطع", Plan: "الخطة", "Compliance records": "سجلات الامتثال", "Webhooks & API": "الويب هوك وواجهة API", "Analytics data": "بيانات التحليلات",
+    Home: "الرئيسية", Dashboard: "لوحة التحكم", Inbox: "صندوق الوارد", "Orders & COD": "الطلبات والدفع عند الاستلام", Automations: "الأتمتة", Campaigns: "الحملات",
+    WhatsApp: "واتساب", Analytics: "التحليلات", "AI Command": "مساعد الذكاء الاصطناعي", Settings: "الإعدادات", "Create campaign": "إنشاء حملة",
+    "Customer preview": "معاينة العميل", "Customer self-service": "الخدمة الذاتية للعملاء", "Reviews & cross-sell": "التقييمات والبيع المتقاطع",
+    "Message templates": "قوالب الرسائل", "Plan & billing": "الخطة والفوترة", "Report filters": "عوامل تصفية التقارير",
   },
   ur: {
-    Home: "ہوم", Dashboard: "ڈیش بورڈ", Inbox: "ان باکس", "Orders & COD": "آرڈرز اور کیش آن ڈیلیوری", Automations: "آٹومیشن", "Cart recovery": "کارٹ ریکوری", Campaigns: "مہمات",
-    Templates: "ٹیمپلیٹس", WhatsApp: "واٹس ایپ", Logs: "لاگز", Analytics: "تجزیات", "AI Command": "اے آئی کمانڈ", Settings: "سیٹنگز", "Message log": "پیغامات کا ریکارڈ", "Create campaign": "مہم بنائیں",
-    "Customer preview": "کسٹمر پیش نظارہ", "WhatsApp connection": "واٹس ایپ کنکشن", "Reminders & delivery": "یاد دہانیاں اور ترسیل", "Customer self-service": "کسٹمر سیلف سروس",
-    "Reviews & cross-sell": "ریویوز اور کراس سیل", Plan: "پلان", "Compliance records": "تعمیل کا ریکارڈ", "Webhooks & API": "ویب ہُکس اور API", "Analytics data": "تجزیاتی ڈیٹا",
+    Home: "ہوم", Dashboard: "ڈیش بورڈ", Inbox: "ان باکس", "Orders & COD": "آرڈرز اور کیش آن ڈیلیوری", Automations: "آٹومیشن", Campaigns: "مہمات",
+    WhatsApp: "واٹس ایپ", Analytics: "تجزیات", "AI Command": "اے آئی کمانڈ", Settings: "سیٹنگز", "Create campaign": "مہم بنائیں",
+    "Customer preview": "کسٹمر پیش نظارہ", "Customer self-service": "کسٹمر سیلف سروس", "Reviews & cross-sell": "ریویوز اور کراس سیل",
+    "Message templates": "میسج ٹیمپلیٹس", "Plan & billing": "پلان اور بلنگ", "Report filters": "رپورٹ فلٹرز",
   },
 };
 

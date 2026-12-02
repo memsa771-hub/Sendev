@@ -3,7 +3,7 @@ import { useFetcher, useLoaderData } from "react-router";
 import { randomBytes } from "node:crypto";
 import db from "../db.server";
 import { audit, checkPassword, clientIp, hashPassword, requireOps } from "../ops.server";
-import { newTotpSecret } from "../whatsapp/totp";
+import { newTotpSecret } from "../lib/core/totp";
 import { Badge, PageHead, When } from "../components/ui";
 
 const ROLES = { full: "Full control", readonly: "Read-only", billing: "Billing only" } as const;
@@ -80,7 +80,7 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<Result> =
     if (!(role in ROLES)) return { error: "Unknown role" };
     await db.adminUser.update({ where: { id: u.id }, data: { role } });
     await audit(actor, "admin_role", null, `${u.email}: ${u.role} → ${role}`);
-    return { ok: true, message: `${u.name} is now ${ROLES[role as Role]}. It applies on their next sign-in.` };
+    return { ok: true, message: `${u.name} is now ${ROLES[role as Role]}. It applies right away.` };
   }
   if (intent === "revoke" || intent === "restore") {
     await db.adminUser.update({ where: { id: u.id }, data: { status: intent === "revoke" ? "revoked" : "active" } });

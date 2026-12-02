@@ -1,7 +1,7 @@
 // Programmatic access: GET with "Authorization: Bearer <key>" returns this shop's latest messages.
 import type { LoaderFunctionArgs } from "react-router";
 import db from "../db.server";
-import { shopForKey } from "../whatsapp/apikeys.server";
+import { shopForKey } from "../lib/core/apikeys.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const key = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");

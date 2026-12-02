@@ -3,7 +3,9 @@
   "private": true,
   "scripts": {
     "build": "react-router build",
-    "dev": "shopify app dev --use-localhost --config local",
+    "dev": "node scripts/dev-tunnel.mjs",
+    "dev:check": "node scripts/dev-tunnel.mjs --check",
+    "dev:cli": "shopify app dev",
     "dev:local": "shopify app dev --use-localhost --config local",
     "dev:tunnel": "shopify app dev",
     "config:link": "shopify app config link",
@@ -17,17 +19,16 @@
     "lint": "eslint --ignore-path .gitignore --cache --cache-location ./node_modules/.cache/eslint .",
     "shopify": "shopify",
     "prisma": "prisma",
-    "graphql-codegen": "graphql-codegen",
     "vite": "vite",
     "typecheck": "react-router typegen && tsc --noEmit",
     "whatsapp:templates": "node scripts/whatsapp-templates.ts",
-    "test": "node --test app/whatsapp/*.test.ts",
+    "test": "node --test app/lib/**/*.test.ts",
     "demo:seed": "node scripts/demo-data.mjs seed",
     "demo:clear": "node scripts/demo-data.mjs clear"
   },
   "type": "module",
   "engines": {
-    "node": ">=22.12"
+    "node": ">=22.18"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.6.0",
@@ -49,7 +50,6 @@
     "vite-tsconfig-paths": "^5.1.4"
   },
   "devDependencies": {
-    "@shopify/api-codegen-preset": "^1.2.0",
     "@shopify/polaris-types": "^2.0.0",
     "@types/eslint": "^9.6.1",
     "@types/node": "^22.18.8",
@@ -63,7 +63,6 @@
     "eslint-plugin-jsx-a11y": "^6.10.2",
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^4.6.2",
-    "graphql-config": "^5.1.1",
     "prettier": "^3.6.2",
     "typescript": "^5.9.3",
     "vite": "^6.3.6"

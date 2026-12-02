@@ -5,13 +5,18 @@ import { PrismaClient } from "@prisma/client";
 
 const phone = process.argv[2];
 const count = Number(process.argv[3] || 1);
-const shop = process.argv[4] || "mfs-dev-aqwbkerj.myshopify.com";
+const shopArg = process.argv[4] || process.env.PREVIEW_SHOP;
 if (!/^\+\d{8,15}$/.test(phone || "")) {
   console.error("Give the phone with country code, e.g. +923001234567");
   process.exit(1);
 }
 
 const db = new PrismaClient();
+const shop = shopArg || (await db.session.findFirst({ where: { isOnline: false }, select: { shop: true } }))?.shop;
+if (!shop) {
+  console.error("No installed store found. Pass the shop domain as the third argument.");
+  process.exit(1);
+}
 const session = await db.session.findFirst({ where: { shop, isOnline: false } });
 await db.$disconnect();
 if (!session) {
