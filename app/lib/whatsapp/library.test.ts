@@ -23,6 +23,9 @@ test("validateLibrary: catches Meta's rules", () => {
   assert.match(errs({ example: ["a", "", "c"] }), /sample value/);
   assert.match(errs({ buttons: ["a", "b", "c", "d"] }), /At most 3/);
   assert.match(errs({ buttons: ["x".repeat(26)] }), /25 characters/);
+  assert.match(errs({ buttons: ["✓ Yes"] }), /emojis/);
+  assert.match(errs({ buttons: ["💬 Chat"] }), /emojis/);
+  assert.deepEqual(validateLibrary({ ...ok, buttons: ["Shop now", "Talk to agent"] }), []);
   assert.match(errs({ language: "xx" }), /language/);
 });
 

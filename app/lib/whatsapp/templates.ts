@@ -29,7 +29,7 @@ export const TEMPLATES = {
       "Hi {{1}}, thank you for your order {{2}} from {{3}}. Order total: {{4}}, payable on delivery.\n\n" +
       "Please confirm your order so we can ship it.",
     example: ["Ali", "#1001", "MFS Store", "PKR 2,500.00"],
-    quickReplies: ["✓ Confirm order", "✕ Cancel order", "💬 Talk to agent"],
+    quickReplies: ["Confirm order", "Cancel order", "Talk to agent"],
   },
   order_confirmation_professional: {
     name: "order_confirmation_professional",
@@ -51,7 +51,7 @@ export const TEMPLATES = {
     language: "en",
     body: "Dear {{1}}, please verify order {{2}} placed with {{3}}. Amount payable on delivery: {{4}}. Kindly confirm using the buttons below.",
     example: ["Ali", "#1001", "MFS Store", "PKR 2,500.00"],
-    quickReplies: ["✓ Confirm order", "✕ Cancel order", "💬 Talk to agent"],
+    quickReplies: ["Confirm order", "Cancel order", "Talk to agent"],
   },
   cod_order_verification_concise: {
     name: "cod_confirm_order_concise",
@@ -59,7 +59,7 @@ export const TEMPLATES = {
     language: "en",
     body: "Hi {{1}}, please confirm your order {{2}} from {{3}}. The amount of {{4}} is payable when it is delivered.",
     example: ["Ali", "#1001", "MFS Store", "PKR 2,500.00"],
-    quickReplies: ["✓ Confirm order", "✕ Cancel order", "💬 Talk to agent"],
+    quickReplies: ["Confirm order", "Cancel order", "Talk to agent"],
   },
   // Shipping update, without courier or tracking details (the client dropped tracking, Nov 2026).
   // A new Meta name, because an approved template's variables can't be removed in place.
