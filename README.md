@@ -81,6 +81,7 @@ All templates are managed by the Sendev team in the Ops console (`/ops/templates
 3. Partner Dashboard → API access: request **protected customer data** (name, phone, address); order webhooks need it.
 4. Meta: the app points Meta's WhatsApp webhook at `https://<APP_HOST>/webhooks/whatsapp` by itself on start (needs `META_APP_ID`, `META_APP_SECRET`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN`).
 5. Ops console → **Templates** → *Send missing to Meta*, then wait for Meta's approval.
+   `scripts/seed-library.ts` adds a starter set of library templates (sale, new arrivals, order follow-up) on a fresh install.
 6. The checkout opt-in extension uses `purchase.checkout.block.render`, which only shows on Shopify Plus checkouts.
 
 ## Folders
