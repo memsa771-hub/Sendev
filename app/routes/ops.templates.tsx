@@ -11,7 +11,7 @@ import {
 import {
   LIBRARY_LANGUAGES, VAR_SOURCES, bodyVars, riskyWord, templateName, validateLibrary, type TemplateVar, type VarSource,
 } from "../lib/whatsapp/library";
-import { TEMPLATES } from "../lib/whatsapp/templates";
+import { TEMPLATES, TEMPLATE_PURPOSE, type TemplateKey } from "../lib/whatsapp/templates";
 import { Badge, Bubble, PageHead, Phone, Switch, When, fill, type Tone } from "../components/ui";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -25,7 +25,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const shared = process.env.WHATSAPP_BUSINESS_ACCOUNT_ID;
   const label = (waba: string) =>
     waba === shared ? "Shared number" : conns.filter((c) => c.wabaId === waba).map((c) => c.shop.replace(".myshopify.com", "")).join(", ") || waba;
-  const builtIn = Object.values(TEMPLATES) as { name: string; language: string }[];
+  const builtIn = (Object.keys(TEMPLATES) as TemplateKey[]).map((key) => {
+    const t = TEMPLATES[key] as { name: string; language: string; category: string; body: string; quickReplies?: readonly string[] };
+    return { key, name: t.name, language: t.language, category: t.category, body: t.body, buttons: [...(t.quickReplies ?? [])] };
+  });
   return {
     role,
     accounts: list.map((c) => ({ waba: c.wabaId, label: label(c.wabaId) })),
@@ -40,6 +43,15 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       const missing = a.meta ? builtIn.filter((b) => !a.meta!.some((m) => m.name === b.name && m.language === b.language)).map((b) => b.name) : null;
       return { waba: a.wabaId, label: label(a.wabaId), total: builtIn.length, approved, missing };
     }),
+    // Every app template with its Meta status on each account.
+    appRows: builtIn.map((b) => ({
+      ...b,
+      purpose: TEMPLATE_PURPOSE[b.key],
+      statuses: Object.fromEntries(app.map((a) => {
+        const m = a.meta?.find((x) => x.name === b.name && x.language === b.language);
+        return [a.wabaId, a.meta ? { status: m?.status ?? "MISSING", reason: m?.rejected_reason && m.rejected_reason !== "NONE" ? m.rejected_reason : null } : null];
+      })),
+    })),
   };
 };
 
@@ -112,7 +124,7 @@ const STATUS: Record<string, string> = { APPROVED: "Approved", PENDING: "In revi
 const blank = { title: "", category: "MARKETING", language: "en", body: "", vars: [] as TemplateVar[], example: [] as string[], buttons: [] as string[], footer: "" };
 
 export default function OpsTemplates() {
-  const { rows, role, accounts, app } = useLoaderData<typeof loader>();
+  const { rows, role, accounts, app, appRows } = useLoaderData<typeof loader>();
   const f = useFetcher<typeof action>();
   const ro = role !== "full";
   const busy = f.state !== "idle";
@@ -253,14 +265,31 @@ export default function OpsTemplates() {
         <div className="card-h rule"><div><div className="t">App messages</div>
           <div className="st">The app&apos;s own templates (order confirmation, COD, cart reminders, reviews…). New accounts get them automatically.</div></div>
           <button className="btn sm ghost" disabled={ro || busy || !accounts.length} onClick={() => post({ intent: "app" })}>Send missing to Meta</button></div>
-        <table className="tbl">
-          <thead><tr><th>Account</th><th>Approved</th><th>Missing on Meta</th></tr></thead>
-          <tbody>{app.map((a) => (
-            <tr key={a.waba}><td>{a.label}<div className="small faint mono">{a.waba}</div></td>
-              <td><Badge k={a.approved === a.total ? "yes" : "hold"} dot>{`${a.approved} of ${a.total}`}</Badge></td>
-              <td className="small">{a.missing === null ? <span className="err">Could not read from Meta</span> : a.missing.length ? a.missing.join(", ") : "None"}</td></tr>
-          ))}</tbody>
-        </table>
+        <div className="st" style={{ padding: "10px 20px 0" }}>
+          {app.map((a) => (a.missing === null ? `${a.label}: could not read from Meta` : `${a.label}: ${a.approved} of ${a.total} approved`)).join(" · ")}
+        </div>
+        <div style={{ overflowX: "auto" }}>
+          <table className="tbl">
+            <thead><tr><th>Template</th><th>Message</th><th>Meta review</th></tr></thead>
+            <tbody>{appRows.map((t) => (
+              <tr key={t.key}>
+                <td><b>{t.purpose}</b><div className="small faint mono">{t.name} · {t.language}</div>
+                  <div className="row" style={{ gap: 6, marginTop: 4 }}><Badge k={t.category === "MARKETING" ? "brand" : ""}>{t.category === "MARKETING" ? "Offer" : t.category === "AUTHENTICATION" ? "Code" : "Update"}</Badge></div></td>
+                <td className="small" dir="auto" style={{ maxWidth: 420, whiteSpace: "pre-line" }}>{t.body}
+                  {t.buttons.length > 0 && <div className="faint" style={{ marginTop: 4 }}>Buttons: {t.buttons.join(" · ")}</div>}</td>
+                <td>{accounts.map((a) => {
+                  const st = t.statuses[a.waba];
+                  return (
+                    <div key={a.waba} className="small" style={{ marginBottom: 4 }}>
+                      {st ? <Badge k={TONE[st.status] ?? ""} dot>{st.status === "MISSING" ? "Not sent" : STATUS[st.status] ?? st.status}</Badge> : <span className="err">Could not read</span>} <span className="faint">{a.label}</span>
+                      {st?.reason && <div className="faint">{st.reason}</div>}
+                    </div>
+                  );
+                })}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
         {!app.length && <div className="empty">No WhatsApp account yet.</div>}
       </div>
     </>
