@@ -132,23 +132,35 @@ export type AbandonedCheckout = {
   customer: { id: string; firstName: string | null; defaultPhoneNumber: ConsentPhone } | null;
 };
 
+type CheckoutPage = { abandonedCheckouts: { nodes: AbandonedCheckout[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } };
+
+/** Abandoned checkouts updated since `since`, all pages (up to 1,000). */
 export async function recentAbandonedCheckouts(shop: string, since: Date) {
-  const d = await gql<{ abandonedCheckouts: { nodes: AbandonedCheckout[] } }>(
-    shop,
-    `#graphql
-    query Abandoned($q: String!) {
-      abandonedCheckouts(first: 100, query: $q) {
-        nodes {
-          id abandonedCheckoutUrl createdAt updatedAt completedAt
-          totalPriceSet { shopMoney { amount currencyCode } }
-          lineItems(first: 3) { nodes { title quantity } }
-          customer { id firstName defaultPhoneNumber { phoneNumber whatsAppMarketingConsent { state } } }
+  const out: AbandonedCheckout[] = [];
+  let after: string | null = null;
+  for (let page = 0; page < 10; page++) {
+    const d: CheckoutPage | null | undefined = await gql<CheckoutPage>(
+      shop,
+      `#graphql
+      query Abandoned($q: String!, $after: String) {
+        abandonedCheckouts(first: 100, query: $q, after: $after) {
+          pageInfo { hasNextPage endCursor }
+          nodes {
+            id abandonedCheckoutUrl createdAt updatedAt completedAt
+            totalPriceSet { shopMoney { amount currencyCode } }
+            lineItems(first: 3) { nodes { title quantity } }
+            customer { id firstName defaultPhoneNumber { phoneNumber whatsAppMarketingConsent { state } } }
+          }
         }
-      }
-    }`,
-    { q: `updated_at:>='${since.toISOString()}'` },
-  );
-  return d?.abandonedCheckouts.nodes ?? [];
+      }`,
+      { q: `updated_at:>='${since.toISOString()}'`, after },
+    );
+    if (!d) break;
+    out.push(...d.abandonedCheckouts.nodes);
+    if (!d.abandonedCheckouts.pageInfo.hasNextPage) break;
+    after = d.abandonedCheckouts.pageInfo.endCursor;
+  }
+  return out;
 }
 
 /** Single-use percentage code that only this customer can use. Returns false if Shopify refused it. */

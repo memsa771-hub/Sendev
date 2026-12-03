@@ -44,7 +44,9 @@ async function cartRecoveryForShop(shop: string, now: Date) {
   if (s.suspended || s.killCart || !enabled.some(Boolean) || !(await getConnection(shop)) || !(await hasFeature(shop, "cart"))) return;
   const hours = cartHours(s, await getCatalog("catalog_cart_hours"));
 
-  const checkouts = await recentAbandonedCheckouts(shop, new Date(now.getTime() - 4 * 86_400_000));
+  // Look back far enough for the last reminder step (plus a day), never less than 4 days.
+  const lookbackH = Math.max(96, hours[hours.length - 1] + 24);
+  const checkouts = await recentAbandonedCheckouts(shop, new Date(now.getTime() - lookbackH * 3_600_000));
   let storeName: string | null = null;
 
   for (const co of checkouts) {

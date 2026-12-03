@@ -122,8 +122,10 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
   }
   if (intent === "disconnect") {
     await db.wabaConnection.deleteMany({ where: { shop } });
+    // Same as the merchant's own Disconnect: no silent fallback to the shared number.
+    await updateSettings(shop, { sharedOff: true }, { type: "admin", id: actor });
     await audit(actor, "waba_disconnect", shop);
-    return { message: "WhatsApp connection removed. The merchant must reconnect." };
+    return { message: "WhatsApp disconnected. Nothing is sent until the merchant reconnects or picks the shared number." };
   }
   if (intent === "tags") {
     const tags = String(form.get("tags") ?? "").split(",").map((t) => t.trim()).filter(Boolean);
@@ -258,9 +260,10 @@ export default function OpsShop() {
             <button className="btn" disabled={ro} onClick={() => post({ intent: "credits" })}>Reset AI credits</button>
             <button className="btn" disabled={ro || !d.hasOwnConnection} onClick={() => confirm("Remove this shop's WhatsApp connection?") && post({ intent: "disconnect" })}>Disconnect WhatsApp</button>
             <button className="btn" disabled={ro || !d.failed7d} onClick={() => confirm(`Send the ${d.failed7d} failed message(s) from the last 7 days again?`) && post({ intent: "resend_failed" })}>Resend failed ({d.failed7d})</button>
-            <a className="btn" href={`/ops/shops/${encodeURIComponent(d.shop)}/export`}>Export shop data</a>
-            <a className="btn" href={`/ops/shops/${encodeURIComponent(d.shop)}/export?format=consent`}>Opt-in records (CSV)</a>
-            <a className="btn" href={`/ops/shops/${encodeURIComponent(d.shop)}/export?format=audit`}>Audit trail (CSV)</a>
+            {/* Exports hold customer data: full-access admins only (the server checks too). */}
+            {([["", "Export shop data"], ["?format=consent", "Opt-in records (CSV)"], ["?format=audit", "Audit trail (CSV)"]] as const).map(([q, label]) =>
+              ro ? <button key={label} className="btn" disabled>{label}</button>
+                : <a key={label} className="btn" href={`/ops/shops/${encodeURIComponent(d.shop)}/export${q}`}>{label}</a>)}
             <a className="btn" href={`/ops/shops/${encodeURIComponent(d.shop)}/view`} style={{ color: "var(--no)" }}>View as this shop</a>
           </div>
         </div>
@@ -305,7 +308,7 @@ export default function OpsShop() {
           <table className="tbl">
             <tbody>{d.exports.map((x) => (
               <tr key={x.id}><td className="small faint"><When at={x.at} /></td><td className="mono small">{x.kind}</td>
-                <td className="r"><a className="link" href={`/ops/shops/${encodeURIComponent(d.shop)}/export?id=${x.id}`}>Download</a>{" · "}
+                <td className="r">{ro ? <span className="faint">Download</span> : <a className="link" href={`/ops/shops/${encodeURIComponent(d.shop)}/export?id=${x.id}`}>Download</a>}{" · "}
                   <button className="link" style={{ color: "var(--no)", background: "none", border: 0, padding: 0, cursor: "pointer" }} disabled={ro}
                     onClick={() => confirm("Delete this stored request?") && post({ intent: "export_delete", id: x.id })}>Delete</button></td></tr>
             ))}</tbody>

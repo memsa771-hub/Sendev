@@ -14,7 +14,8 @@ const csv = (rows: (string | number | null | undefined)[][]) =>
   }).join(",")).join("\r\n");
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
-  const { actor } = await requireOps(request);
+  // Full shop data includes customer names and phones: full-access admins only.
+  const { actor } = await requireOps(request, true);
   const shop = params.shop!;
   const url = new URL(request.url);
   const id = url.searchParams.get("id");

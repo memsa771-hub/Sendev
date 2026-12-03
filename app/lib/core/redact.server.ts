@@ -3,7 +3,8 @@ import db from "../../db.server";
 /**
  * Deletes everything the app stores for a shop (shop/redact, or the ops console's manual redaction).
  * Kept on purpose: PlanPurchase, BillingEvent and AuditLog (our own billing and security records; they
- * hold the shop domain and amounts, no customer data).
+ * hold the shop domain and amounts, no customer data). BillingPlan and AiWallet are kept too, stripped to
+ * the dates and counters, so a reinstall doesn't restart the free trial or the free AI questions.
  */
 export async function redactShop(shop: string) {
   await db.$transaction([
@@ -23,8 +24,8 @@ export async function redactShop(shop: string) {
     db.dataExport.deleteMany({ where: { shop } }),
     db.aiLog.deleteMany({ where: { shop } }),
     db.aiDigest.deleteMany({ where: { shop } }),
-    db.aiWallet.deleteMany({ where: { shop } }),
-    db.billingPlan.deleteMany({ where: { shop } }),
+    db.aiWallet.updateMany({ where: { shop }, data: { apiKeyEnc: null, provider: null } }),
+    db.billingPlan.updateMany({ where: { shop }, data: { city: null, quality: null, subscriptionId: null } }),
     db.wabaConnection.deleteMany({ where: { shop } }),
     db.session.deleteMany({ where: { shop } }),
   ]);
