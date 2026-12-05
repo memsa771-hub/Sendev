@@ -1,5 +1,5 @@
 // One tool-calling loop for AI Command, on Claude (Anthropic), OpenAI or Gemini.
-// The platform's free questions use whichever key is in .env; a merchant's own key can be from any of the three.
+// The platform's allowance always runs on Claude (ANTHROPIC_API_KEY); a merchant's own key can be from any of the three.
 // The model only ever chooses tools and their arguments: the caller runs each tool for the signed-in shop.
 import Anthropic from "@anthropic-ai/sdk";
 
@@ -7,7 +7,7 @@ import type { Provider } from "./aiKeys";
 export { detectProvider, type Provider } from "./aiKeys";
 
 export const PROVIDERS: Record<Provider, { label: string; keyEnv: string; modelEnv: string; model: string; keyHint: string }> = {
-  anthropic: { label: "Claude (Anthropic)", keyEnv: "ANTHROPIC_API_KEY", modelEnv: "AI_ANTHROPIC_MODEL", model: "claude-haiku-5-5", keyHint: "sk-ant-…" },
+  anthropic: { label: "Claude (Anthropic)", keyEnv: "ANTHROPIC_API_KEY", modelEnv: "AI_ANTHROPIC_MODEL", model: "claude-haiku-4-5", keyHint: "sk-ant-…" },
   openai: { label: "ChatGPT (OpenAI)", keyEnv: "OPENAI_API_KEY", modelEnv: "AI_OPENAI_MODEL", model: "gpt-6-luna", keyHint: "sk-…" },
   gemini: { label: "Gemini (Google)", keyEnv: "GEMINI_API_KEY", modelEnv: "AI_GEMINI_MODEL", model: "gemini-3.6-flash", keyHint: "AIza… or AQ.…" },
 };
@@ -15,15 +15,22 @@ export const PROVIDER_ORDER: Provider[] = ["anthropic", "openai", "gemini"];
 export const isProvider = (v: unknown): v is Provider => typeof v === "string" && v in PROVIDERS;
 
 type Env = Record<string, string | undefined>;
-const modelFor = (p: Provider, env: Env = process.env) => env[PROVIDERS[p].modelEnv] || PROVIDERS[p].model;
+export const modelFor = (p: Provider, env: Env = process.env) => env[PROVIDERS[p].modelEnv] || PROVIDERS[p].model;
 
-/** The platform's key for free questions: AI_FREE_PROVIDER if set and its key exists, else the first key found. */
+/** The platform's own AI: Claude, on ANTHROPIC_API_KEY. */
 export function platformKey(env: Env = process.env): { provider: Provider; key: string } | null {
-  const wanted = env.AI_FREE_PROVIDER;
-  if (isProvider(wanted) && env[PROVIDERS[wanted].keyEnv]) return { provider: wanted, key: env[PROVIDERS[wanted].keyEnv]! };
-  for (const p of PROVIDER_ORDER) if (env[PROVIDERS[p].keyEnv]) return { provider: p, key: env[PROVIDERS[p].keyEnv]! };
-  return null;
+  return env.ANTHROPIC_API_KEY ? { provider: "anthropic", key: env.ANTHROPIC_API_KEY } : null;
 }
+
+/** USD per 1M tokens [input, output] for the platform's Claude models, to show what AI Command costs us. */
+const PRICES: Record<string, [number, number]> = {
+  "claude-haiku-4-5": [1, 5],
+  "claude-haiku-5-5": [0.1, 0.5],
+};
+export const aiCostUsd = (model: string | null, input: number, output: number) => {
+  const p = PRICES[model ?? ""] ?? PRICES["claude-haiku-4-5"];
+  return (input * p[0] + output * p[1]) / 1_000_000;
+};
 
 /** A provider error, sorted into what the merchant can act on. */
 export class AiError extends Error {
@@ -34,7 +41,7 @@ export class AiError extends Error {
 
 export type ToolDef = { name: string; description: string; parameters: { type: "object"; properties: Record<string, unknown>; required?: string[] } };
 type RunTool = (name: string, input: Record<string, unknown>) => Promise<unknown>;
-export type AgentResult = { answer: string; citations: string[]; tokens: number };
+export type AgentResult = { answer: string; citations: string[]; inputTokens: number; outputTokens: number; model: string };
 type AgentInput = { provider: Provider; key: string; system: string; tools: ToolDef[]; prompt: string; runTool: RunTool; maxRounds: number; cite: (name: string, input: Record<string, unknown>) => string };
 
 const TOO_MANY = "That question needed more data lookups than allowed. Please try a narrower question.";
@@ -75,14 +82,16 @@ async function runAnthropic(a: AgentInput): Promise<AgentResult> {
   const tools: Anthropic.Tool[] = a.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters }));
   const messages: Anthropic.MessageParam[] = [{ role: "user", content: a.prompt }];
   const citations: string[] = [];
-  let tokens = 0;
+  const model = modelFor("anthropic");
+  const used = { inputTokens: 0, outputTokens: 0, model };
   try {
     for (let round = 0; round < a.maxRounds; round++) {
-      const res = await client.messages.create({ model: modelFor("anthropic"), max_tokens: 4096, system: a.system, ...(tools.length ? { tools } : {}), messages });
-      tokens += res.usage.input_tokens + res.usage.output_tokens;
-      if (res.stop_reason === "refusal") return { answer: "I can't help with that. I can answer questions about this store and this app.", citations, tokens };
+      const res = await client.messages.create({ model, max_tokens: 4096, system: a.system, ...(tools.length ? { tools } : {}), messages });
+      used.inputTokens += res.usage.input_tokens + (res.usage.cache_creation_input_tokens ?? 0) + (res.usage.cache_read_input_tokens ?? 0);
+      used.outputTokens += res.usage.output_tokens;
+      if (res.stop_reason === "refusal") return { answer: "I can't help with that. I can answer questions about this store and this app.", citations, ...used };
       if (res.stop_reason !== "tool_use") {
-        return { answer: res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n").trim(), citations, tokens };
+        return { answer: res.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n").trim(), citations, ...used };
       }
       messages.push({ role: "assistant", content: res.content });
       const results: Anthropic.ToolResultBlockParam[] = [];
@@ -101,7 +110,7 @@ async function runAnthropic(a: AgentInput): Promise<AgentResult> {
     if (e instanceof Anthropic.APIError) throw new AiError("other", e.message, e.status);
     throw e;
   }
-  return { answer: TOO_MANY, citations, tokens };
+  return { answer: TOO_MANY, citations, ...used };
 }
 
 // ---------- OpenAI (Chat Completions; tools need reasoning_effort "none" on current models) ----------
@@ -113,15 +122,16 @@ async function runOpenAI(a: AgentInput): Promise<AgentResult> {
   const tools = a.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
   const messages: OaiMessage[] = [{ role: "system", content: a.system }, { role: "user", content: a.prompt }];
   const citations: string[] = [];
-  let tokens = 0;
+  const used = { inputTokens: 0, outputTokens: 0, model: modelFor("openai") };
   for (let round = 0; round < a.maxRounds; round++) {
     const json = (await postJson("https://api.openai.com/v1/chat/completions", { Authorization: `Bearer ${a.key}` }, {
-      model: modelFor("openai"), messages, ...(tools.length ? { tools } : {}), reasoning_effort: "none", max_completion_tokens: 2048,
-    })) as { choices?: { message: OaiMessage }[]; usage?: { total_tokens?: number } };
-    tokens += json.usage?.total_tokens ?? 0;
+      model: used.model, messages, ...(tools.length ? { tools } : {}), reasoning_effort: "none", max_completion_tokens: 2048,
+    })) as { choices?: { message: OaiMessage }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+    used.inputTokens += json.usage?.prompt_tokens ?? 0;
+    used.outputTokens += json.usage?.completion_tokens ?? 0;
     const msg = json.choices?.[0]?.message;
     if (!msg) throw new AiError("other", "Empty reply from OpenAI");
-    if (!msg.tool_calls?.length) return { answer: (msg.content ?? "").trim(), citations, tokens };
+    if (!msg.tool_calls?.length) return { answer: (msg.content ?? "").trim(), citations, ...used };
     messages.push({ role: "assistant", content: msg.content, tool_calls: msg.tool_calls });
     for (const c of msg.tool_calls) {
       let input: Record<string, unknown> = {};
@@ -131,7 +141,7 @@ async function runOpenAI(a: AgentInput): Promise<AgentResult> {
       messages.push({ role: "tool", tool_call_id: c.id, content: out.text });
     }
   }
-  return { answer: TOO_MANY, citations, tokens };
+  return { answer: TOO_MANY, citations, ...used };
 }
 
 // ---------- Gemini (Interactions API; the conversation is kept by Google via previous_interaction_id) ----------
@@ -158,7 +168,8 @@ async function runGemini(a: AgentInput): Promise<AgentResult> {
   const tools = a.tools.map((t) => ({ type: "function", name: t.name, description: t.description, parameters: t.parameters }));
   const headers = { "x-goog-api-key": a.key };
   const citations: string[] = [];
-  let tokens = 0;
+  let inputTokens = 0;
+  let outputTokens = 0;
   const url = "https://generativelanguage.googleapis.com/v1beta/interactions";
   // The main model may be overloaded (503); then the whole question moves to the fallback model.
   const fallback = process.env.AI_GEMINI_FALLBACK_MODEL ?? "gemini-3.8-flash";
@@ -166,7 +177,7 @@ async function runGemini(a: AgentInput): Promise<AgentResult> {
   // The rules go with the question so they apply whether or not the API reads a separate system field.
   let body: Record<string, unknown> = { model, input: `${a.system}\n\nMerchant's question: ${a.prompt}`, ...(tools.length ? { tools } : {}) };
   for (let round = 0; round < a.maxRounds; round++) {
-    type Reply = Record<string, unknown> & { id?: string; steps?: GeminiStep[]; usage?: { total_tokens?: number; totalTokens?: number } };
+    type Reply = Record<string, unknown> & { id?: string; steps?: GeminiStep[]; usage?: { total_input_tokens?: number; total_output_tokens?: number; total_tokens?: number; totalTokens?: number } };
     let json: Reply;
     try {
       json = (await postJson(url, headers, body)) as Reply;
@@ -176,9 +187,14 @@ async function runGemini(a: AgentInput): Promise<AgentResult> {
       body = { ...body, model };
       json = (await postJson(url, headers, body)) as Reply;
     }
-    tokens += json.usage?.total_tokens ?? json.usage?.totalTokens ?? 0;
+    const u = json.usage ?? {};
+    // Gemini may report only a total: then it all counts as input.
+    if (u.total_input_tokens !== undefined || u.total_output_tokens !== undefined) {
+      inputTokens += u.total_input_tokens ?? 0;
+      outputTokens += u.total_output_tokens ?? 0;
+    } else inputTokens += u.total_tokens ?? u.totalTokens ?? 0;
     const calls = (json.steps ?? []).filter((s) => s.type === "function_call" && s.name);
-    if (!calls.length) return { answer: geminiText(json), citations, tokens };
+    if (!calls.length) return { answer: geminiText(json), citations, inputTokens, outputTokens, model };
     const results = [];
     for (const c of calls) {
       const input = c.arguments ?? {};
@@ -188,7 +204,7 @@ async function runGemini(a: AgentInput): Promise<AgentResult> {
     }
     body = { model, previous_interaction_id: json.id, input: results, ...(tools.length ? { tools } : {}) };
   }
-  return { answer: TOO_MANY, citations, tokens };
+  return { answer: TOO_MANY, citations, inputTokens, outputTokens, model };
 }
 
 const RUNNERS: Record<Provider, (a: AgentInput) => Promise<AgentResult>> = { anthropic: runAnthropic, openai: runOpenAI, gemini: runGemini };

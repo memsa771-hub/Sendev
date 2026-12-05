@@ -108,7 +108,7 @@ export default function OpsBilling() {
         <div className="kpi hero"><div className="kpi-l">Revenue · 30 days</div><div className="kpi-v">${num(d.revenue30)}</div><div className="kpi-d">{d.purchases30} purchases</div></div>
         <div className="kpi"><div className="kpi-l">Plans ended</div><div className="kpi-v">{d.expired}</div><div className="kpi-d">{d.endingSoon} more end within 7 days</div></div>
         <div className="kpi"><div className="kpi-l">Active plans</div><div className="kpi-v">{d.mix.map(([, n]) => n).join(" / ")}</div><div className="kpi-d">{d.mix.map(([p]) => p).join(" / ")}</div></div>
-        <div className="kpi"><div className="kpi-l">AI free usage · 30d</div><div className="kpi-v">{d.aiQueries}</div><div className="kpi-d">{num(d.aiTokens)} tokens</div></div>
+        <div className="kpi"><div className="kpi-l">AI Command · 30d</div><div className="kpi-v">{d.aiQueries}</div><div className="kpi-d">{num(d.aiTokens)} tokens · <Link className="link" to="/ops/ai">AI usage →</Link></div></div>
       </div>
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="card-h" style={{ paddingBottom: 6 }}><div><div className="t">Shops</div><div className="st">Ended plans first, then the ones ending soonest. Extend counts from today, or from the current end if it is later.</div></div></div>

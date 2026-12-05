@@ -9,7 +9,7 @@ import { extendPlan, planStatus } from "../lib/billing/plans.server";
 import { PLANS } from "../lib/billing/plans";
 import { cartHours } from "../lib/core/logic";
 import { getCatalog } from "../lib/core/platform.server";
-import { freeQuestions } from "../lib/ai/ai.server";
+import { aiAllowance } from "../lib/ai/ai.server";
 import { revokeKey, rotateKey } from "../lib/core/apikeys.server";
 import { getSettings, updateSettings } from "../lib/core/settings.server";
 import { billingEvent } from "../lib/billing/pricing.server";
@@ -54,9 +54,8 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     cartDefaults,
     tags: (JSON.parse(s?.opsTags ?? "[]") as string[]).join(", "),
     notes: s?.opsNotes ?? "",
-    aiUsed: ai?.used ?? 0,
     aiOwnKey: ai?.provider ?? null,
-    aiFree: await freeQuestions(shop),
+    aiMonth: await aiAllowance(shop).then((a) => ({ used: a.used, limit: a.limit })),
     failed7d: await db.message.count({ where: { shop, status: "failed", createdAt: { gte: new Date(Date.now() - 7 * 86_400_000) } } }),
     apiKey: apiKey ? { last4: apiKey.last4, webhookUrl: apiKey.webhookUrl ?? "" } : null,
     changes: changes.map((c) => ({ id: c.id, at: c.createdAt.toISOString(), who: c.actor ?? c.actorType, key: c.key, from: c.oldValue, to: c.newValue })),
@@ -114,11 +113,6 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     await db.shopApiKey.updateMany({ where: { shop }, data: { webhookUrl: url || null } });
     await audit(actor, "api_webhook", shop, url);
     return { message: "Webhook saved." };
-  }
-  if (intent === "credits") {
-    await db.aiWallet.updateMany({ where: { shop }, data: { used: 0 } });
-    await audit(actor, "ai_credits_reset", shop);
-    return { message: "AI credits reset." };
   }
   if (intent === "disconnect") {
     await db.wabaConnection.deleteMany({ where: { shop } });
@@ -254,10 +248,9 @@ export default function OpsShop() {
       <div className="grid g2" style={{ marginBottom: 16 }}>
         <div className="card pad stack" style={{ gap: 12 }}>
           <div className="t">Plan and account</div>
-          <div className="small faint">{d.plan} plan{d.planEnds ? <>, ends <When at={d.planEnds} date /></> : ", no end date"}. AI Command: {d.aiOwnKey ? `own ${d.aiOwnKey} key, ` : ""}{d.aiUsed} of {d.aiFree} free questions used.</div>
+          <div className="small faint">{d.plan} plan{d.planEnds ? <>, ends <When at={d.planEnds} date /></> : ", no end date"}. AI Command: {d.aiOwnKey ? `own ${d.aiOwnKey} key (no limit)` : `${d.aiMonth.used.toLocaleString("en-US")} of ${d.aiMonth.limit === null ? "unlimited" : d.aiMonth.limit.toLocaleString("en-US")} tokens this month`}.</div>
           <div><Link className="btn primary" to={`/ops/shops/${encodeURIComponent(d.shop)}/billing`}>Plan &amp; billing: change plan, limits, discount →</Link></div>
           <div className="row" style={{ flexWrap: "wrap" }}>
-            <button className="btn" disabled={ro} onClick={() => post({ intent: "credits" })}>Reset AI credits</button>
             <button className="btn" disabled={ro || !d.hasOwnConnection} onClick={() => confirm("Remove this shop's WhatsApp connection?") && post({ intent: "disconnect" })}>Disconnect WhatsApp</button>
             <button className="btn" disabled={ro || !d.failed7d} onClick={() => confirm(`Send the ${d.failed7d} failed message(s) from the last 7 days again?`) && post({ intent: "resend_failed" })}>Resend failed ({d.failed7d})</button>
             {/* Exports hold customer data: full-access admins only (the server checks too). */}

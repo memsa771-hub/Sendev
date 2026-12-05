@@ -8,7 +8,7 @@ import { audit, requireOps } from "../ops.server";
 import { addBonusMessages, endPlan, extendPlan, grantPlan, planStatus, recordManualPayment } from "../lib/billing/plans.server";
 import { FEATURES, billingEvent, getPlanCatalog, getSale, offerFor } from "../lib/billing/pricing.server";
 import { FEATURE_LABEL, PLANS, type Feature, type PlanName } from "../lib/billing/plans";
-import { freeQuestions } from "../lib/ai/ai.server";
+import { aiAllowance } from "../lib/ai/ai.server";
 import { getSettings, updateSettings } from "../lib/core/settings.server";
 import { Badge, PageHead, ShopTabs, When, num } from "../components/ui";
 
@@ -26,7 +26,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     planStatus(shop, catalog),
     db.inboxSeat.findMany({ where: { shop }, orderBy: { createdAt: "asc" } }),
     db.aiWallet.findUnique({ where: { shop } }),
-    freeQuestions(shop),
+    aiAllowance(shop),
     db.billingEvent.findMany({ where: { shop }, orderBy: { createdAt: "desc" }, take: 60 }),
     db.planPurchase.findMany({ where: { shop }, orderBy: { createdAt: "desc" }, take: 30 }),
   ]);
@@ -37,11 +37,11 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     s: {
       msgLimitOverride: s.msgLimitOverride, seatsOverride: s.seatsOverride, featureGrants: JSON.parse(s.featureGrants) as Feature[],
       discountPct: s.discountPct, discountUntil: s.discountUntil?.toISOString().slice(0, 10) ?? "", discountNote: s.discountNote ?? "",
-      aiFreeQuestions: s.aiFreeQuestions, coupon: s.coupon,
+      aiMonthlyTokens: s.aiMonthlyTokens, coupon: s.coupon,
     },
     offers,
     seats: seats.map((x) => ({ staff: x.staff, since: x.createdAt.toISOString() })),
-    ai: { used: wallet?.used ?? 0, limit: aiLimit, ownKey: wallet?.provider ?? null },
+    ai: { used: aiLimit.used, limit: aiLimit.limit, planTokens: catalog[st.plan].aiTokens, ownKey: wallet?.provider ?? null },
     events: events.map((e) => ({ id: e.id, at: e.createdAt.toISOString(), type: e.type, plan: e.plan, amount: e.amount, detail: e.detail, actor: e.actor })),
     purchases: purchases.map((p) => ({ id: p.id, at: p.createdAt.toISOString(), plan: p.plan, amount: p.amount, test: p.test, manual: p.id.startsWith("manual:") })),
   };
@@ -153,16 +153,11 @@ export const action = async ({ request, params }: ActionFunctionArgs): Promise<R
   }
   if (intent === "ai_limit") {
     const raw = String(f.get("limit") ?? "").trim();
-    const v = raw ? int("limit", 0, 100_000) : null;
-    if (raw && v === null) return { ok: false, message: "Enter a whole number, or leave empty for the default." };
-    await updateSettings(shop, { aiFreeQuestions: v }, by);
-    await log("ai_limit", v === null ? "Free AI questions back to default" : `${v} free AI questions`);
-    return { ok: true, message: "AI question limit saved." };
-  }
-  if (intent === "ai_reset") {
-    await db.aiWallet.updateMany({ where: { shop }, data: { used: 0 } });
-    await audit(actor, "ai_credits_reset", shop);
-    return { ok: true, message: "AI questions used reset to 0." };
+    const v = raw ? int("limit", 0, 1_000_000_000) : null;
+    if (raw && v === null) return { ok: false, message: "Enter a whole number of tokens, or leave empty for the plan's allowance." };
+    await updateSettings(shop, { aiMonthlyTokens: v }, by);
+    await log("ai_limit", v === null ? "AI tokens back to the plan's allowance" : `${v} AI tokens a month`);
+    return { ok: true, message: "Monthly AI allowance saved." };
   }
   if (intent === "manual") {
     const plan = String(f.get("plan")) as PlanName;
@@ -213,7 +208,7 @@ export default function ShopBilling() {
         <div className="kpi"><div className="kpi-l">Messages this period</div><div className="kpi-v">{num(st.used)}{st.limit !== null && <span className="faint" style={{ fontSize: "0.55em" }}> / {num(st.limit)}</span>}</div>
           <div className="kpi-d">{st.limit === null ? "Unlimited" : `plan ${limitLabel(st.planLimit)}${st.bonus ? ` + ${num(st.bonus)} extra` : ""}${d.s.msgLimitOverride !== null ? " · custom limit" : ""}`}</div></div>
         <div className="kpi"><div className="kpi-l">Inbox seats</div><div className="kpi-v">{d.seats.length}{st.seats !== null && <span className="faint" style={{ fontSize: "0.55em" }}> / {st.seats}</span>}</div><div className="kpi-d">{st.seats === null ? "Unlimited" : d.s.seatsOverride !== null ? "custom" : `plan ${planInfo.seats ?? "unlimited"}`}</div></div>
-        <div className="kpi"><div className="kpi-l">AI questions</div><div className="kpi-v">{d.ai.used}<span className="faint" style={{ fontSize: "0.55em" }}> / {d.ai.limit}</span></div><div className="kpi-d">{d.ai.ownKey ? `uses its own ${d.ai.ownKey} key` : "free questions"}</div></div>
+        <div className="kpi"><div className="kpi-l">AI tokens this month</div><div className="kpi-v">{num(d.ai.used)}<span className="faint" style={{ fontSize: "0.55em" }}> / {d.ai.limit === null ? "unlimited" : num(d.ai.limit)}</span></div><div className="kpi-d">{d.ai.ownKey ? `also has its own ${d.ai.ownKey} key (not counted)` : d.s.aiMonthlyTokens !== null ? "custom allowance" : "plan allowance"}</div></div>
       </div>
 
       <div className="grid g2" style={{ marginBottom: 16 }}>
@@ -310,10 +305,10 @@ export default function ShopBilling() {
             <div className="t">AI Command</div>
             <f.Form method="post" className="row" style={{ flexWrap: "wrap" }}>
               <input type="hidden" name="intent" value="ai_limit" />
-              <span className="small">Free questions</span>
-              <input className="input num" name="limit" type="number" min={0} defaultValue={d.s.aiFreeQuestions ?? ""} placeholder="100 (default)" style={{ width: 130 }} disabled={ro || busy} aria-label="Free AI questions" />
+              <span className="small">Tokens a month</span>
+              <input className="input num" name="limit" type="number" min={0} defaultValue={d.s.aiMonthlyTokens ?? ""} placeholder={d.ai.planTokens === null ? "unlimited (plan)" : `${num(d.ai.planTokens)} (plan)`} style={{ width: 170 }} disabled={ro || busy} aria-label="Monthly AI tokens" />
               <button className="btn sm" disabled={ro || busy}>Save</button>
-              <button type="button" className="btn sm" disabled={ro || busy} onClick={() => post({ intent: "ai_reset" })}>Reset used to 0</button>
+              <span className="small faint">Empty = the plan&apos;s allowance. 0 turns AI Command off unless the shop uses its own key.</span>
             </f.Form>
           </div>
         </div>

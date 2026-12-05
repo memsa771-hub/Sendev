@@ -33,6 +33,9 @@ export const templateName = (title: string) =>
 /** Distinct {{n}} numbers used in a body, in order. */
 export const bodyVars = (body: string) => [...new Set([...body.matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((m) => Number(m[1])))].sort((a, b) => a - b);
 
+/** Emojis, arrows/symbols and formatting characters Meta rejects in quick-reply buttons. */
+const BUTTON_FORBIDDEN = new RegExp("[\\p{Extended_Pictographic}\\u2190-\\u2BFF*_~`\\n]", "u");
+
 /** Everything Meta would reject, plus our own rules. Empty = ready to submit. */
 export function validateLibrary(t: LibraryInput): string[] {
   const errors: string[] = [];
@@ -57,7 +60,7 @@ export function validateLibrary(t: LibraryInput): string[] {
   t.buttons.forEach((b, i) => {
     if (!b.trim()) errors.push(`Button ${i + 1} is empty.`);
     else if (b.length > 25) errors.push(`Button ${i + 1} is longer than 25 characters.`);
-    else if (/[\p{Extended_Pictographic}←-⯿*_~`\n]/u.test(b)) errors.push(`Button ${i + 1}: Meta doesn't allow emojis, symbols or formatting in buttons.`);
+    else if (BUTTON_FORBIDDEN.test(b)) errors.push(`Button ${i + 1}: Meta doesn't allow emojis, symbols or formatting in buttons.`);
   });
   if ((t.footer ?? "").length > 60) errors.push("The footer is longer than 60 characters.");
   return errors;

@@ -1,13 +1,13 @@
 // AI Command: answers questions about this shop's numbers and about using this app.
-// Every plan gets FREE_QUESTIONS on the platform's AI key (Claude, OpenAI or Gemini, whichever is in .env);
-// after that the merchant adds their own key, from any of the three.
+// Each plan gets a monthly allowance of AI tokens on the platform's Claude key (Ops -> Plans & pricing).
+// A merchant with their own key (Claude, OpenAI or Gemini) uses it instead, without a limit.
 // The model has no way to choose a shop: every tool runs with the shop from the signed-in session.
 import db from "../../db.server";
 import { byMessageType, campaignPerformance, cartRecovery, codOutcomes, optIns, whatsappFunnel } from "../reports/analytics.server";
-import { AiError, PROVIDERS, isProvider, platformKey, runAgent, type Provider, type ToolDef } from "./aiProviders.server";
+import { AiError, PROVIDERS, isProvider, platformKey, runAgent, type AgentResult, type Provider, type ToolDef } from "./aiProviders.server";
 import { getConnection } from "../whatsapp/config.server";
 import { decrypt } from "../core/crypto.server";
-import { FEATURE_LABEL, INCLUDED_EVERYWHERE, PLANS } from "../billing/plans";
+import { FEATURE_LABEL, INCLUDED_EVERYWHERE, PLANS, aiQuestions } from "../billing/plans";
 import { getPlanCatalog, type Catalog } from "../billing/pricing.server";
 import { planStatus } from "../billing/plans.server";
 import { getSettings } from "../core/settings.server";
@@ -15,7 +15,6 @@ import { cartHours } from "../core/logic";
 import { getCatalog } from "../core/platform.server";
 import { storeReports } from "../shopify/storeReports.server";
 
-export const FREE_QUESTIONS = 100;
 const MAX_ROUNDS = 5;
 const HOURLY_LIMIT = 30;
 
@@ -26,15 +25,34 @@ const planText = (cat: Catalog) => PLANS.map((p) => {
   const i = cat[p];
   const length = p === "Free" ? `${i.days} days from install` : `${i.days >= 90 ? `${Math.round(i.days / 30)} months` : `${i.days} days`}`;
   const extra = i.features.map((f) => FEATURE_LABEL[f]).join("; ") || "the basics only";
-  return `- ${p}: $${i.price} one-time, lasts ${length}, ${i.messages === null ? "unlimited" : i.messages.toLocaleString("en-US")} messages, ${i.seats === null ? "unlimited" : i.seats} inbox seat(s). Adds: ${extra}.`;
+  const ai = i.aiTokens === null ? "unlimited AI Command" : `AI Command for about ${aiQuestions(i.aiTokens).toLocaleString("en-US")} questions a month`;
+  return `- ${p}: $${i.price} one-time, lasts ${length}, ${i.messages === null ? "unlimited" : i.messages.toLocaleString("en-US")} messages, ${i.seats === null ? "unlimited" : i.seats} inbox seat(s), ${ai}. Adds: ${extra}.`;
 }).join("\n");
 const PLAN_SLOT = "{{PLAN_LINES}}";
 const systemPrompt = async () => CONSTITUTION.replace(PLAN_SLOT, planText(await getPlanCatalog()));
 
-/** Free AI Command questions for a shop: FREE_QUESTIONS unless Ops set its own number. */
-export async function freeQuestions(shop: string) {
-  return (await db.shopSettings.findUnique({ where: { shop }, select: { aiFreeQuestions: true } }))?.aiFreeQuestions ?? FREE_QUESTIONS;
+const monthStart = (d = new Date()) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
+
+export type AiAllowance = { limit: number | null; used: number; resetsAt: Date; custom: boolean };
+
+/**
+ * This calendar month's AI Command tokens on the platform's key: the plan's allowance (or Ops' override for this shop)
+ * and what has been used. A plan that has ended gets nothing until it is renewed. limit null = unlimited.
+ */
+export async function aiAllowance(shop: string): Promise<AiAllowance> {
+  const start = monthStart();
+  const [st, s, cat, sum] = await Promise.all([
+    planStatus(shop),
+    db.shopSettings.findUnique({ where: { shop }, select: { aiMonthlyTokens: true } }),
+    getPlanCatalog(),
+    db.aiLog.aggregate({ where: { shop, fundedBy: "platform_credit", createdAt: { gte: start } }, _sum: { tokens: true } }),
+  ]);
+  const override = s?.aiMonthlyTokens ?? null;
+  const limit = override !== null ? override : st.active ? cat[st.plan].aiTokens : 0;
+  return { limit, used: sum._sum.tokens ?? 0, resetsAt: new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1)), custom: override !== null };
 }
+
+const allowanceLeft = (a: AiAllowance) => a.limit === null || a.used < a.limit;
 
 /** What the app is and where everything lives, so AI Command can answer how-to questions. */
 const APP_GUIDE = `ABOUT THIS APP (Sendev: Smart WA Automation, a Shopify app)
@@ -61,7 +79,7 @@ HOW THINGS WORK:
 - Plans are one-time Shopify charges that last a fixed time and do not renew automatically:
 ${PLAN_SLOT}
   Every plan includes: ${INCLUDED_EVERYWHERE.join("; ")}.
-- AI Command: every store gets ${FREE_QUESTIONS} free questions in total. After that, add your own API key (Claude, OpenAI or Gemini) on the AI Command page for unlimited use; your AI company bills you directly.`;
+- AI Command: each plan includes a monthly AI allowance (shown above as questions a month); it renews on the 1st of every month. A store that adds its own API key (Claude, OpenAI or Gemini) on the AI Command page uses that key instead, with no limit; its AI company bills it directly.`;
 
 const CONSTITUTION = `You are AI Command, the assistant inside a Shopify merchant's WhatsApp order app.
 Rules:
@@ -169,10 +187,10 @@ const cite = (name: string, input: Record<string, unknown>) =>
   name === "get_order_messages" ? `${name}(${String(input.order ?? "")})` : name === "get_shop_setup" ? name : `${name}(${clamp(input.days)}d)`;
 
 export async function wallet(shop: string) {
-  return db.aiWallet.upsert({ where: { shop }, update: {}, create: { shop, resetsAt: new Date() } });
+  return db.aiWallet.upsert({ where: { shop }, update: {}, create: { shop } });
 }
 
-/** The merchant's own key if saved, else the platform's free key. */
+/** The merchant's own key if saved, else the platform's Claude key. */
 async function keyFor(shop: string): Promise<{ provider: Provider; key: string; own: boolean } | null> {
   const w = await wallet(shop);
   if (w.apiKeyEnc && isProvider(w.provider)) return { provider: w.provider, key: decrypt(w.apiKeyEnc), own: true };
@@ -180,45 +198,59 @@ async function keyFor(shop: string): Promise<{ provider: Provider; key: string; 
   return p ? { ...p, own: false } : null;
 }
 
-export type AskResult = { ok: true; answer: string; citations: string[]; asOf: string; fundedBy: string; provider: string } | { ok: false; error: string; needKey?: boolean };
+/** Every AI call is logged with its tokens; platform_credit rows count against the shop's monthly allowance. */
+const logUse = (shop: string, own: boolean, question: string, r: AgentResult) =>
+  db.aiLog.create({
+    data: {
+      shop, question, answer: r.answer, tools: JSON.stringify(r.citations), fundedBy: own ? "byok" : "platform_credit",
+      tokens: r.inputTokens + r.outputTokens, inputTokens: r.inputTokens, outputTokens: r.outputTokens, model: r.model,
+    },
+  });
 
-/** Quota and rate checks come first, so a capped-out shop never triggers a billable call. */
+const renewDay = (d: Date) => d.toLocaleDateString("en-US", { day: "numeric", month: "long", timeZone: "UTC" });
+
+export type AskResult = { ok: true; answer: string; asOf: string } | { ok: false; error: string; needKey?: boolean };
+
+/** Allowance and rate checks come first, so a shop past its limit never triggers a billable call. */
 export async function ask(shop: string, question: string, admin: Admin | null): Promise<AskResult> {
-  const w = await wallet(shop);
   const k = await keyFor(shop);
-  if (!k) return { ok: false, needKey: true, error: "AI Command isn't set up yet. Add your own API key (Claude, OpenAI or Gemini) to start." };
-  const limit = await freeQuestions(shop);
-  if (!k.own && w.used >= limit) return { ok: false, needKey: true, error: `You've used all ${limit} free questions. Add your own API key (Claude, OpenAI or Gemini) to keep using AI Command.` };
+  if (!k) return { ok: false, needKey: true, error: "AI Command isn't available right now. You can add your own API key to use it." };
   if (!k.own) {
+    const a = await aiAllowance(shop);
+    if (!allowanceLeft(a)) {
+      return { ok: false, needKey: true, error: a.limit === 0
+        ? "AI Command isn't included right now. Choose a plan, or add your own API key."
+        : `This month's AI allowance is used up. It renews on ${renewDay(a.resetsAt)}. Upgrade your plan for more, or add your own API key.` };
+    }
     const recent = await db.aiLog.count({ where: { shop, fundedBy: "platform_credit", createdAt: { gte: new Date(Date.now() - 3_600_000) } } });
     if (recent >= HOURLY_LIMIT) return { ok: false, error: "Too many questions this hour. Please try again shortly." };
   }
 
   try {
-    const { answer, citations, tokens } = await runAgent({
+    const r = await runAgent({
       provider: k.provider, key: k.key, system: await systemPrompt(), tools: TOOLS, prompt: question, maxRounds: MAX_ROUNDS,
       runTool: (name, input) => runTool(shop, admin, name, input), cite,
     });
-    const fundedBy = k.own ? "byok" : "platform_credit";
-    await db.aiLog.create({ data: { shop, question, answer, tools: JSON.stringify(citations), tokens, fundedBy } });
-    if (!k.own) await db.aiWallet.update({ where: { shop }, data: { used: { increment: 1 } } });
-    return { ok: true, answer: answer || "I couldn't put an answer together. Please try rephrasing the question.", citations, asOf: new Date().toISOString(), fundedBy, provider: PROVIDERS[k.provider].label };
+    await logUse(shop, k.own, question, r);
+    return { ok: true, answer: r.answer || "I couldn't put an answer together. Please try rephrasing the question.", asOf: new Date().toISOString() };
   } catch (e) {
     if (!(e instanceof AiError)) throw e;
-    if (e.kind === "auth") return { ok: false, needKey: k.own, error: k.own ? `Your ${PROVIDERS[k.provider].label} key was rejected. Check it or add a new one.` : "AI Command's free service is unavailable right now. You can add your own API key to keep going." };
+    if (e.kind === "auth") return { ok: false, needKey: k.own, error: k.own ? `Your ${PROVIDERS[k.provider].label} key was rejected. Check it or add a new one.` : "AI Command is unavailable right now. Please try again later." };
     if (e.kind === "rate") return { ok: false, error: "The AI service is busy. Please try again in a minute." };
     return { ok: false, error: `The AI service returned an error (${e.status ?? "network"}).` };
   }
 }
 
-/** Weekly digest (a plan feature). Uses the merchant's key if saved, else the platform's; it doesn't use free questions. */
+/** Weekly digest (a plan feature): the merchant's key if saved, else the platform's, within the monthly allowance. */
 export async function writeDigest(shop: string, admin: Admin | null) {
   const k = await keyFor(shop);
   if (!k) return null;
-  const { answer } = await runAgent({
-    provider: k.provider, key: k.key, system: await systemPrompt(), tools: TOOLS, maxRounds: MAX_ROUNDS, cite,
-    prompt: "Using the last 7 days compared with the 7 days before, write a three-part digest on one line each: what changed, what to watch, one suggested action. Plain text, under 60 words in total.",
+  if (!k.own && !allowanceLeft(await aiAllowance(shop))) return null;
+  const prompt = "Using the last 7 days compared with the 7 days before, write a three-part digest on one line each: what changed, what to watch, one suggested action. Plain text, under 60 words in total.";
+  const r = await runAgent({
+    provider: k.provider, key: k.key, system: await systemPrompt(), tools: TOOLS, maxRounds: MAX_ROUNDS, cite, prompt,
     runTool: (name, input) => runTool(shop, admin, name, input),
   });
-  return answer || null;
+  await logUse(shop, k.own, "Weekly digest", r);
+  return r.answer || null;
 }

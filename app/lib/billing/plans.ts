@@ -5,12 +5,16 @@ export type Feature = "cart" | "automations" | "selfservice" | "otp" | "campaign
 
 export const PLANS: PlanName[] = ["Free", "Basic", "Standard", "Business"];
 
-export const PLAN_INFO: Record<PlanName, { price: number; days: number; messages: number | null; seats: number | null; support: string }> = {
-  Free: { price: 0, days: 7, messages: 50, seats: 1, support: "Community support" },
-  Basic: { price: 5, days: 30, messages: 1500, seats: 1, support: "Email support" },
-  Standard: { price: 10, days: 30, messages: 5000, seats: 5, support: "Email support" },
-  Business: { price: 25, days: 90, messages: null, seats: null, support: "Priority support and onboarding" },
+export const PLAN_INFO: Record<PlanName, { price: number; days: number; messages: number | null; seats: number | null; aiTokens: number | null; support: string }> = {
+  Free: { price: 0, days: 7, messages: 50, seats: 1, aiTokens: 150_000, support: "Community support" },
+  Basic: { price: 5, days: 30, messages: 1500, seats: 1, aiTokens: 1_000_000, support: "Email support" },
+  Standard: { price: 10, days: 30, messages: 5000, seats: 5, aiTokens: 3_000_000, support: "Email support" },
+  Business: { price: 25, days: 90, messages: null, seats: null, aiTokens: 10_000_000, support: "Priority support and onboarding" },
 };
+
+/** Rough AI Command tokens per question (system prompt + tool results + answer), to show "about N questions". */
+export const AI_TOKENS_PER_QUESTION = 15_000;
+export const aiQuestions = (tokens: number) => Math.floor(tokens / AI_TOKENS_PER_QUESTION);
 
 export const PLAN_FEATURES: Record<PlanName, Feature[]> = {
   Free: [],
@@ -36,11 +40,12 @@ export const INCLUDED_EVERYWHERE = [
   "COD verification (Confirm / Cancel / Talk to agent, auto order tags)",
   "WhatsApp opt-in checkbox at checkout",
   "Message log dashboard",
-  "AI Command: 100 free questions, then your own AI key (Claude, OpenAI or Gemini)",
+  "AI Command with a monthly allowance (unlimited with your own AI key)",
 ];
 
 /** Everything a plan gives; Ops can change the catalog (pricing.server.ts), these are the defaults. */
-export type PlanSpec = { price: number; days: number; messages: number | null; seats: number | null; support: string; features: Feature[] };
+/** aiTokens: AI Command tokens per calendar month on the platform's key (null = unlimited). */
+export type PlanSpec = { price: number; days: number; messages: number | null; seats: number | null; aiTokens: number | null; support: string; features: Feature[] };
 export type Catalog = Record<PlanName, PlanSpec>;
 export const FEATURES = Object.keys(FEATURE_LABEL) as Feature[];
 export const DEFAULT_CATALOG: Catalog = Object.fromEntries(PLANS.map((p) => [p, { ...PLAN_INFO[p], features: PLAN_FEATURES[p] }])) as Catalog;

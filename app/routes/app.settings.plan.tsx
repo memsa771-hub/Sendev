@@ -4,7 +4,7 @@ import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { activatePurchase, grantPlan, planStatus } from "../lib/billing/plans.server";
-import { FEATURES, FEATURE_LABEL, INCLUDED_EVERYWHERE, PLANS, durationLabel, type Feature, type PlanName } from "../lib/billing/plans";
+import { FEATURES, FEATURE_LABEL, INCLUDED_EVERYWHERE, PLANS, aiQuestions, durationLabel, type Feature, type PlanName } from "../lib/billing/plans";
 import { billingEvent, couponProblem, getPlanCatalog, getSale, normalizeCode, offerFor } from "../lib/billing/pricing.server";
 import { updateSettings } from "../lib/core/settings.server";
 import { useT, useToast } from "../components/admin";
@@ -192,6 +192,7 @@ export default function Plan() {
               <Row label="WhatsApp messages" cells={PLANS.map((p) => (d.catalog[p].messages === null ? "Unlimited (fair use)" : d.catalog[p].messages!.toLocaleString()))} />
               <Row label="Plan length" cells={PLANS.map((p) => durationLabel(d.catalog[p].days))} />
               <Row label="Team inbox seats" cells={PLANS.map((p) => (d.catalog[p].seats === null ? "Unlimited" : String(d.catalog[p].seats)))} />
+              <Row label="AI Command" cells={PLANS.map((p) => { const t = d.catalog[p].aiTokens; return t === null ? "Unlimited" : `About ${aiQuestions(t).toLocaleString()} questions a month`; })} />
               <Row label="Support" cells={PLANS.map((p) => d.catalog[p].support)} />
               <tr className="group"><td colSpan={5}>Features</td></tr>
               <Row label="Order confirmation, COD buttons, shipping updates, Inbox" detail="Everything listed under the table" cells={PLANS.map(() => true)} />

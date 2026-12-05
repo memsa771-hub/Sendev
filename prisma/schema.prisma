@@ -90,7 +90,7 @@ model ShopSettings {
   discountPct      Int?      // % off every plan for this shop
   discountUntil    DateTime?
   discountNote     String?
-  aiFreeQuestions  Int?      // free AI Command questions (default 100)
+  aiMonthlyTokens  Int?      // Ops override of the plan's monthly AI Command tokens (null = plan default)
   coupon           String?   // coupon code the merchant applied on the Plan page
   cartStep3Hours   Int?    // empty = platform default, like steps 1 and 2
   // Ops console kill switches: override the merchant's own toggles
@@ -325,23 +325,25 @@ model BillingPlan {
 
 model AiWallet {
   shop      String   @id
-  used      Int      @default(0) // free questions used, in total (they don't reset)
-  resetsAt  DateTime // no longer used: free questions stopped resetting monthly
-  apiKeyEnc String?  // merchant's own AI key, encrypted
+  apiKeyEnc String?  // merchant's own AI key, encrypted (then the platform allowance isn't used)
   provider  String?  // anthropic | openai | gemini, for apiKeyEnc
 }
 
 model AiLog {
-  id        String   @id @default(cuid())
-  shop      String
-  question  String
-  answer    String
-  tools     String
-  tokens    Int      @default(0)
-  fundedBy  String
-  createdAt DateTime @default(now())
+  id           String   @id @default(cuid())
+  shop         String
+  question     String
+  answer       String
+  tools        String
+  tokens       Int      @default(0) // input + output
+  inputTokens  Int      @default(0)
+  outputTokens Int      @default(0)
+  model        String?
+  fundedBy     String   // platform_credit (counts against the plan's monthly allowance) | byok (merchant's own key)
+  createdAt    DateTime @default(now())
 
   @@index([shop, createdAt])
+  @@index([fundedBy, createdAt])
 }
 
 model AiDigest {

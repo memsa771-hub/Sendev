@@ -39,17 +39,19 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<Result> =
       const days = Number(n("days"));
       const messages = n("messages") === "" ? null : Number(n("messages"));
       const seats = n("seats") === "" ? null : Number(n("seats"));
+      const aiTokens = n("aiTokens") === "" ? null : Number(n("aiTokens"));
       if (!(price >= 0.5) && p !== "Free") return { ok: false, message: `${p}: price must be at least $0.50 (Shopify's minimum charge).` };
       if (!Number.isInteger(days) || days < 1 || days > 3650) return { ok: false, message: `${p}: length must be 1 to 3650 days.` };
       if (messages !== null && (!Number.isInteger(messages) || messages < 0)) return { ok: false, message: `${p}: messages must be a whole number, or empty for unlimited.` };
       if (seats !== null && (!Number.isInteger(seats) || seats < 0)) return { ok: false, message: `${p}: seats must be a whole number, or empty for unlimited.` };
+      if (aiTokens !== null && (!Number.isInteger(aiTokens) || aiTokens < 0)) return { ok: false, message: `${p}: AI tokens must be a whole number, or empty for unlimited.` };
       next[p] = {
-        price: Math.round(price * 100) / 100, days, messages, seats,
+        price: Math.round(price * 100) / 100, days, messages, seats, aiTokens,
         support: n("support").slice(0, 80) || current[p].support,
         features: f.getAll(`${p}.features`).map(String).filter((x): x is Feature => (FEATURES as string[]).includes(x)),
       };
     }
-    const changes = PLANS.flatMap((p) => (["price", "days", "messages", "seats", "support", "features"] as const)
+    const changes = PLANS.flatMap((p) => (["price", "days", "messages", "seats", "aiTokens", "support", "features"] as const)
       .filter((k) => JSON.stringify(current[p][k]) !== JSON.stringify(next[p][k]))
       .map((k) => `${p} ${k}: ${JSON.stringify(current[p][k])} → ${JSON.stringify(next[p][k])}`));
     if (!changes.length) return { ok: true, message: "Nothing changed." };
@@ -188,9 +190,9 @@ export default function OpsPlans() {
       <cat.Form method="post" className="card" style={{ marginBottom: 16 }}>
         <input type="hidden" name="intent" value="catalog" />
         <div className="card-h"><div><div className="t">Plans {d.custom ? <Badge k="brand">edited</Badge> : <Badge>default pricing</Badge>}</div>
-          <div className="st">Empty messages or seats = unlimited. Prices are one-time Shopify charges in USD.</div></div></div>
+          <div className="st">Empty messages, seats or AI tokens = unlimited. Prices are one-time Shopify charges in USD. AI tokens renew on the 1st of each month (about 15,000 tokens per question).</div></div></div>
         <div style={{ overflowX: "auto" }}><table className="tbl">
-          <thead><tr><th>Plan</th><th>Price ($)</th><th>Length (days)</th><th>Messages</th><th>Inbox seats</th><th>Support</th></tr></thead>
+          <thead><tr><th>Plan</th><th>Price ($)</th><th>Length (days)</th><th>Messages</th><th>Inbox seats</th><th>AI tokens / month</th><th>Support</th></tr></thead>
           <tbody>{PLANS.map((p) => {
             const x = d.catalog[p];
             return (
@@ -200,6 +202,7 @@ export default function OpsPlans() {
                 <td><input className="input num" name={`${p}.days`} type="number" min={1} defaultValue={x.days} style={{ width: 80 }} disabled={ro} aria-label={`${p} days`} /></td>
                 <td><input className="input num" name={`${p}.messages`} type="number" min={0} defaultValue={x.messages ?? ""} placeholder="unlimited" style={{ width: 110 }} disabled={ro} aria-label={`${p} messages`} /></td>
                 <td><input className="input num" name={`${p}.seats`} type="number" min={0} defaultValue={x.seats ?? ""} placeholder="unlimited" style={{ width: 100 }} disabled={ro} aria-label={`${p} seats`} /></td>
+                <td><input className="input num" name={`${p}.aiTokens`} type="number" min={0} step={1000} defaultValue={x.aiTokens ?? ""} placeholder="unlimited" style={{ width: 130 }} disabled={ro} aria-label={`${p} AI tokens per month`} /></td>
                 <td><input className="input" name={`${p}.support`} defaultValue={x.support} style={{ width: 220 }} disabled={ro} aria-label={`${p} support`} /></td>
               </tr>
             );
