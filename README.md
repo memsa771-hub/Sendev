@@ -1,114 +1,257 @@
-# Sendev: Smart WA Automation (Shopify app)
+# Sendev — Smart WhatsApp Order Confirmation for Shopify
 
-A Shopify app that confirms orders on WhatsApp, verifies cash-on-delivery orders with one tap (Confirm order / Cancel order / Talk to agent), sends shipping updates, recovers abandoned carts, runs campaigns and gives the store a WhatsApp inbox. A separate admin console (`/ops`) runs the platform for all stores.
+Sendev is an embedded Shopify app that confirms orders on WhatsApp, verifies cash-on-delivery (COD) orders with one tap, recovers abandoned carts and runs WhatsApp campaigns, all through Meta's official WhatsApp Cloud API. A separate admin console (`/ops`) is used by the Sendev team to run the platform for every store.
 
-## Stack
+| | |
+|---|---|
+| **Merchant app** | Embedded in the Shopify admin (Polaris web components + App Bridge) |
+| **Admin console** | `/ops`: stores, plans and billing, message templates, AI usage, platform health |
+| **Messaging** | WhatsApp Cloud API (Meta), shared platform number or the store's own number |
+| **Hosting** | Docker Compose: app, PostgreSQL 16, Caddy (automatic HTTPS), daily database backups |
 
-React Router 7 · React 19 · Shopify Polaris web components + App Bridge · Prisma (PostgreSQL) · WhatsApp Cloud API · Shopify Admin GraphQL (API 2026-07) · optional AI providers for AI Command · Node 22.18+.
+---
 
-## Run it locally
+## Contents
+
+1. [Features](#features)
+2. [How it works](#how-it-works)
+3. [Tech stack](#tech-stack)
+4. [Branches and environments](#branches-and-environments)
+5. [Getting started (local development)](#getting-started-local-development)
+6. [Configuration](#configuration)
+7. [Deployment](#deployment)
+8. [Project structure](#project-structure)
+9. [Scripts](#scripts)
+10. [Quality checks](#quality-checks)
+11. [Security](#security)
+12. [Further documentation](#further-documentation)
+
+---
+
+## Features
+
+**For merchants (inside Shopify admin)**
+
+| Area | What it does |
+|---|---|
+| Order confirmation | Every new order gets a WhatsApp confirmation within seconds. |
+| COD verification | COD orders get **Confirm order / Cancel order / Talk to agent** buttons. The reply tags the order in Shopify (`Confirmed`, `Cancelled`, `Agent needed`) and can cancel it automatically. Reminders and auto-cancel when the customer doesn't reply. |
+| Risk-based OTP | Optional verification code for high-risk COD orders. |
+| Shipping updates | A message when the order is fulfilled. |
+| Cart recovery | Up to three reminders, optional single-use discount codes, only to customers who opted in. |
+| Campaigns | Send an approved template to a Shopify customer segment, now or scheduled. |
+| Automations | Rules such as "order fulfilled → send a template after 2 days" or "high-value order → tag VIP". |
+| Inbox | Team inbox for conversations that need a person, within WhatsApp's 24-hour window. |
+| Analytics | WhatsApp funnel, COD outcomes, cart recovery, campaigns, sales and products. |
+| AI Command | Plain-language questions about the store's data, on Claude; monthly allowance per plan, or unlimited with the merchant's own AI key. |
+| Self-service | Customers can start a return, change their address or reorder from WhatsApp. |
+| Plans | Free trial and paid plans as Shopify one-time charges. |
+
+**For the Sendev team (`/ops`)**
+
+- Store directory, per-store controls (plan overrides, kill switches, suspend, data export and redaction)
+- Plans & pricing, coupons and sales
+- **Message templates**: the only place templates are created; they are submitted to Meta for every connected WhatsApp account, and merchants can only pick approved ones
+- **AI usage**: tokens, allowance and estimated cost per store and month
+- Platform health, configuration, admins with roles (full, read-only, billing) and an audit log
+
+---
+
+## How it works
+
+```mermaid
+flowchart LR
+  S[Shopify store] -- webhooks: orders, fulfillments, uninstall, GDPR --> A[Sendev app]
+  A -- Admin GraphQL: tags, cancel, discounts, segments --> S
+  A -- send template / message --> M[Meta WhatsApp Cloud API]
+  M -- replies, delivery and template status webhooks --> A
+  M <--> C[Customer's WhatsApp]
+  A --- D[(PostgreSQL)]
+  A -- AI Command --> AI[Claude API]
+  O[Sendev team] -- /ops --> A
+```
+
+1. A customer places an order. Shopify sends an `orders/create` webhook to the app.
+2. The app queues a WhatsApp message (priority queue with retries, plan limits and quiet handling of duplicates) and sends it through the Cloud API using a Meta-approved template.
+3. The customer taps a button. Meta sends the reply to `/webhooks/whatsapp`; the app tags or cancels the order in Shopify and records the outcome.
+4. Background jobs in the same process handle reminders, auto-cancel, cart recovery, scheduled campaigns, review requests and the weekly AI digest.
+
+**WhatsApp numbers.** By default every store sends from the platform's shared number (configured in `.env`). A store can connect its own number with Meta Embedded Signup; this needs Meta Tech Provider approval and `META_EMBEDDED_CONFIG_ID`. When a number is connected, the app submits all templates to that WhatsApp account automatically.
+
+---
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| Runtime | Node.js 22 |
+| Framework | React Router 7, React 19, Vite |
+| Shopify | `@shopify/shopify-app-react-router`, Admin GraphQL API 2026-07, Polaris web components, App Bridge, Checkout UI extension |
+| Database | PostgreSQL 16 via Prisma ORM |
+| Messaging | Meta WhatsApp Cloud API (Graph API v23.0) |
+| AI | Anthropic Claude (platform), merchants may bring Claude, OpenAI or Gemini keys |
+| Hosting | Docker, Docker Compose, Caddy |
+
+---
+
+## Branches and environments
+
+| Branch | Environment | Purpose |
+|---|---|---|
+| `main` | **Production** | What is running for real stores. Only receives tested changes from `staging`. |
+| `staging` | **Staging** | Release candidate, tested end to end on a development store before going live. |
+| `dev` | **Development** | Integration branch for finished features. |
+| `feature/*`, `fix/*` | Local | One branch per change, opened as a pull request into `dev`. |
+
+```
+feature/xyz ──PR──▶ dev ──PR──▶ staging ──PR──▶ main ──tag──▶ v1.x.y
+```
+
+Releases are tagged on `main` (`v1.0.0`, `v1.1.0`, …) and listed in [CHANGELOG.md](CHANGELOG.md). See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow.
+
+Each environment should use its **own** Shopify app, database and `.env`, so testing never touches live stores.
+
+---
+
+## Getting started (local development)
+
+**Requirements:** Node.js 22.18+, Docker Desktop, the [Shopify CLI](https://shopify.dev/docs/apps/tools/cli), a Shopify Partner account with a development store, and a Meta app with WhatsApp (a test number is enough).
 
 ```bash
+git clone <this repository>
+cd <repository folder>
+git checkout dev
+
 npm install
-cp .env.example .env        # fill in the values (see the comments in the file)
-docker compose up -d db     # local Postgres on 127.0.0.1:5432
-npm run setup               # prisma generate + migrate
-npm run dev                 # Cloudflare tunnel + shopify app dev, installs on the dev store
+cp .env.example .env              # fill in the values; every variable is explained in the file
+docker compose up -d db           # local PostgreSQL on 127.0.0.1:5432
+npm run setup                     # prisma generate + database migrations
+
+npm run config:link               # link YOUR OWN development Shopify app (create a new one)
+npm run dev                       # tunnel + Shopify CLI; installs the app on your dev store
 ```
 
-The live app runs on the server, so `shopify.app.toml` no longer moves its URLs to a tunnel. For local development link a separate dev app first (`npm run config:link` → create new app) and use that config.
+Open the app from the development store's admin (**Apps → Sendev**). The admin console is at the tunnel address + `/ops`.
 
-Open the app from the dev store's admin (Apps → Sendev: Smart WA Automation). The admin console is at the tunnel address + `/ops`.
+> **Never run `shopify app dev` against the production app.** Always link a separate development app first; otherwise the production app's URLs would be pointed at your laptop.
 
-`npm run dev` runs `scripts/dev-tunnel.mjs`: it opens a Cloudflare quick tunnel itself (HTTP/2, IPv4), waits until the address resolves on public DNS **and** on this computer's DNS, then starts `shopify app dev --tunnel-url …` with `shopify.app.toml` (which has the webhook subscriptions). Keep that terminal open: new-order webhooks and WhatsApp replies only arrive while it runs.
+`npm run dev` runs `scripts/dev-tunnel.mjs`, which opens a Cloudflare tunnel, waits until it resolves, then starts `shopify app dev` with it. Keep the terminal open: webhooks only arrive while it runs. If the tunnel can't be reached, run `npm run dev:check`.
 
-If the tunnel can't be reached, run `npm run dev:check`. On networks whose DNS is slow to learn new hostnames, set the computer's DNS to `1.1.1.1` / `8.8.8.8`.
+---
 
-## Commands
+## Configuration
 
-| Command | What it does |
+All settings come from environment variables. **[`.env.example`](.env.example)** lists every variable with an explanation. The most important ones:
+
+| Variable | Purpose |
 |---|---|
-| `npm run dev` | Tunnel + Shopify CLI dev server (use this) |
-| `npm run dev:check` | Only checks that a tunnel can be opened and resolved on this network |
-| `npm run dev:cli` | Shopify CLI's own built-in tunnel |
-| `npm run dev:local` | No tunnel, `shopify.app.local.toml` (no webhooks). Pages only; Chrome may block it (Local Network Access) |
-| `npm run build` / `npm start` | Production build / serve |
-| `npm run typecheck` | Route types + TypeScript |
-| `npm run lint` | ESLint |
-| `npm test` | Unit tests (`app/lib/**/*.test.ts`) |
-| `npm run deploy` | Push app config and extensions to Shopify |
-| `npm run whatsapp:templates` | Submit the app's message templates to Meta for approval |
-| `npm run demo:seed` / `demo:clear` | Sample dashboard data on the dev store |
-| `node scripts/demo-orders.mjs +92300… 3` | Places test COD orders to a phone |
+| `APP_HOST` | Public host name of the app (production, used by Docker Compose and Caddy) |
+| `DATABASE_URL` | PostgreSQL connection (set automatically in Docker Compose) |
+| `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, `SCOPES` | Shopify app credentials |
+| `META_APP_ID`, `META_APP_SECRET` | Meta app (webhook registration, Embedded Signup) |
+| `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_ACCESS_TOKEN` | The platform's shared WhatsApp number (permanent System User token) |
+| `WHATSAPP_WEBHOOK_VERIFY_TOKEN` | Random string Meta uses to verify the webhook |
+| `APP_ENCRYPTION_KEY` | Encrypts stored tokens and keys. **Never change it after go-live.** |
+| `OPS_PASSWORD`, `OPS_SESSION_SECRET` | Admin console sign-in |
+| `ANTHROPIC_API_KEY`, `AI_ANTHROPIC_MODEL` | AI Command |
 
-## Environment
+`.env` files are git-ignored and must never be committed.
 
-Every variable is listed with an explanation in `.env.example`. On the server, `.env` sits next to `docker-compose.yml` and needs at least `APP_HOST`, `POSTGRES_PASSWORD`, `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, `SCOPES`, `APP_ENCRYPTION_KEY` (never change after go-live), `META_APP_ID`, `META_APP_SECRET`, `WHATSAPP_*`, `OPS_PASSWORD`, `OPS_SESSION_SECRET`.
+---
 
-## Production (Docker)
+## Deployment
 
-`docker-compose.yml` runs four containers (profile `prod`):
+Production runs with Docker Compose on a Linux server:
 
-| Container | What it does |
+| Container | Role |
 |---|---|
-| `caddy` | HTTPS on ports 80/443 for `APP_HOST` (free certificate, renewed automatically) → `app:3000` |
-| `app` | The app (built from `Dockerfile`): applies database migrations on start, serves Shopify pages, `/ops`, webhooks, and runs the send queue and background jobs |
-| `db` | PostgreSQL 16, data in the `pgdata` volume, reachable only from the server itself |
-| `backup` | Daily `pg_dump` into `./backups`, kept 14 days |
+| `caddy` | HTTPS on ports 80/443 for `APP_HOST`, certificates obtained and renewed automatically |
+| `app` | The application; applies database migrations on start, then serves the Shopify app, `/ops`, webhooks and the background jobs |
+| `db` | PostgreSQL 16; data in a Docker volume, reachable only from the server |
+| `backup` | Daily compressed database dump in `./backups`, kept for 14 days |
 
 ```bash
-# on the server, in the app folder
-git pull
-docker compose --profile prod up -d --build    # first start and every update
-docker compose --profile prod logs -f app      # logs
-docker compose exec db psql -U sendev sendev   # database shell
+# first install on a fresh Ubuntu server (as root), with deploy/setup-server.sh copied to the server
+REPO=git@github.com:<owner>/<repository>.git BRANCH=main sh setup-server.sh
+
+# every update afterwards
+cd /opt/sendev && git pull && docker compose --profile prod up -d --build
 ```
 
-Restore a backup: `gunzip -c backups/sendev-YYYY-MM-DD.sql.gz | docker compose exec -T db psql -U sendev sendev` (into an empty database).
+The full guide (server preparation, environment, Shopify and Meta setup, domain change, backups, restore and rollback) is in **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**.
 
-## Message templates
+---
 
-All templates are managed by the Sendev team in the Ops console (`/ops/templates`); merchants cannot write or edit them.
-
-- **App messages** (order confirmation, COD check, cart reminders, review request…) are defined in `app/lib/whatsapp/templates.ts`. They are submitted to every WhatsApp account from Ops → Templates (or `npm run whatsapp:templates`) and automatically when a store connects its own number.
-- **Template library** (offers, updates): created in Ops → Templates, sent to Meta on every connected WhatsApp account, review status kept per account. Merchants see a template in Campaigns and Automations only once it is approved on the account they send from and is switched to *Visible*.
-- Each `{{n}}` is filled automatically (customer first name, store name, store link, order number) or by text the merchant types when choosing the template. Templates with an order number can only be used in Automations.
-
-## Going live checklist
-
-1. `APP_HOST` in the server `.env` and `application_url` / `redirect_urls` in `shopify.app.toml` must be the same address. Without a domain use `<ip-with-dashes>.sslip.io`; when a domain is ready, change both, then `docker compose --profile prod up -d` and `npm run deploy`.
-2. `npm run deploy` pushes URLs, webhooks and the checkout extension to Shopify.
-3. Partner Dashboard → API access: request **protected customer data** (name, phone, address); order webhooks need it.
-4. Meta: the app points Meta's WhatsApp webhook at `https://<APP_HOST>/webhooks/whatsapp` by itself on start (needs `META_APP_ID`, `META_APP_SECRET`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN`).
-5. Ops console → **Templates** → *Send missing to Meta*, then wait for Meta's approval.
-   `scripts/seed-library.ts` adds a starter set of library templates (sale, new arrivals, order follow-up) on a fresh install.
-6. The checkout opt-in extension uses `purchase.checkout.block.render`, which only shows on Shopify Plus checkouts.
-
-## Folders
+## Project structure
 
 ```
 app/
-  routes/          app.*       merchant pages (embedded in Shopify admin)
-                   ops.*       internal admin console
-                   webhooks.*  Shopify + Meta webhooks
-                   api.v1.*    public API (Bearer key)
-  lib/             server and shared logic, by area:
-    whatsapp/      Meta Cloud API, app templates + admin template library, send queue, inbox, replies, self-service, consent
-    shopify/       Admin API calls (tags, cancel, returns, segments), shop info, store reports
-    billing/       plans, limits, pricing and coupons
-    jobs/          background jobs (cart recovery, campaigns, reviews), automation rules
-    reports/       analytics and the message log
-    ai/            AI Command and providers
-    core/          settings, encryption, time, shared logic (+ unit tests), platform config, GDPR redaction
-  components/      mfs.tsx (WhatsApp-style design kit: PageHead, Section, cards), MessageLog.tsx,
-                   admin.tsx (Polaris helpers, phone preview), ui.tsx (ops)
-  styles/          embedded.css (merchant pages), mfs.css (ops), whatsapp.css (phone preview)
-  shopify.server.ts, ops.server.ts, db.server.ts, i18n.ts
-extensions/whatsapp-opt-in/   checkout opt-in checkbox (Checkout UI extension)
-prisma/            schema + migrations (PostgreSQL)
-deploy/            Caddyfile (HTTPS in front of the app)
-Dockerfile, docker-compose.yml   production containers (app, Postgres, Caddy, backups)
-scripts/           dev tunnel, tolerant prisma generate, demo data, demo orders, template submission
+  routes/              app.*        merchant pages (embedded in Shopify admin)
+                       ops.*        admin console
+                       webhooks.*   Shopify and Meta webhooks
+                       api.v1.*     public API (Bearer key)
+  lib/
+    whatsapp/          Cloud API client, app templates, template library, send queue,
+                       inbox, replies, self-service, consent
+    shopify/           Admin API calls (tags, cancel, returns, segments, discounts), reports
+    billing/           plans, limits, pricing, coupons
+    jobs/              cart recovery, campaigns, reviews, digests, automation rules
+    reports/           analytics and the message log
+    ai/                AI Command (tool-calling loop, providers, usage)
+    core/              settings, encryption, time, shared logic, GDPR redaction
+  components/          shared UI (merchant design kit, admin console UI, charts)
+  styles/              merchant, admin console and phone-preview styles
+extensions/
+  whatsapp-opt-in/     checkout opt-in checkbox (Checkout UI extension)
+prisma/                database schema and migrations
+deploy/                Caddyfile and server setup script
+scripts/               development tunnel, template submission, demo data
+docs/                  deployment and operations guides
+Dockerfile, docker-compose.yml
 ```
 
-Colors: every merchant page takes its colors from the store's scheme (`COLOR_SCHEMES` in `components/mfs.tsx`, chosen in Settings → Color scheme). Status colors (read, failed, confirmed, cancelled) are fixed on purpose.
+---
+
+## Scripts
+
+| Command | Description |
+|---|---|
+| `npm run dev` | Local development (tunnel + Shopify CLI) |
+| `npm run setup` | Generate the Prisma client and apply migrations |
+| `npm run build` / `npm start` | Production build / start the built server |
+| `npm run typecheck` | Route types and TypeScript |
+| `npm run lint` | ESLint |
+| `npm test` | Unit tests |
+| `npm run deploy` | Push app configuration, webhooks and extensions to Shopify |
+| `npm run whatsapp:templates` | Submit the app's own templates to Meta |
+| `npm run demo:seed` / `npm run demo:clear` | Add or remove sample data on a development store |
+
+---
+
+## Quality checks
+
+Every push and pull request runs the CI workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml): install, Prisma client generation, type check, lint, unit tests and production build. A pull request should only be merged when CI passes.
+
+---
+
+## Security
+
+- Secrets live only in each environment's `.env`, never in the repository.
+- WhatsApp access tokens and merchants' AI keys are encrypted in the database (AES-256-GCM).
+- All Shopify and Meta webhooks are signature-verified; the public API uses per-store Bearer keys.
+- The admin console has role-based access, optional authenticator codes, an IP allowlist and an audit log.
+- GDPR webhooks (customer data request, customer redact, shop redact) are implemented.
+
+Please report security issues privately to the maintainers rather than in a public issue.
+
+---
+
+## Further documentation
+
+| Document | Contents |
+|---|---|
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Server setup, environments, updates, backups, restore, rollback |
+| [docs/OPERATIONS.md](docs/OPERATIONS.md) | Running the platform: admin console, WhatsApp and Meta, templates, plans, AI Command |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Branching, commits, pull requests and releases |
+| [CHANGELOG.md](CHANGELOG.md) | Release history |
+| [.env.example](.env.example) | Every configuration variable |

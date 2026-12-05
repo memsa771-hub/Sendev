@@ -1,11 +1,12 @@
 #!/bin/sh
-# First-time server setup and updates. Run as root on the server:
-#   curl -fsSL https://raw.githubusercontent.com/memsa771-hub/Sendev/main/deploy/setup-server.sh | sh
-# Safe to run again: it pulls the latest code and restarts the containers; an existing .env is kept.
+# First-time server setup and updates (Ubuntu). Run as root on the server:
+#   REPO=<git URL of this repository> BRANCH=main sh setup-server.sh
+# Safe to run again: it pulls the latest code of the checked-out branch and restarts the containers;
+# an existing .env is never overwritten. See docs/DEPLOYMENT.md.
 set -eu
 
-APP_DIR=/opt/sendev
-REPO=https://github.com/memsa771-hub/Sendev.git
+APP_DIR=${APP_DIR:-/opt/sendev}
+BRANCH=${BRANCH:-main}
 
 # Tools
 if ! command -v git >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
@@ -27,7 +28,8 @@ fi
 if [ -d "$APP_DIR/.git" ]; then
   git -C "$APP_DIR" pull --ff-only
 else
-  git clone "$REPO" "$APP_DIR"
+  if [ -z "${REPO:-}" ]; then echo "Set REPO to the repository's git URL, e.g. REPO=git@github.com:owner/repo.git"; exit 1; fi
+  git clone --branch "$BRANCH" "$REPO" "$APP_DIR"
 fi
 cd "$APP_DIR"
 
