@@ -132,6 +132,7 @@ model Message {
   wamid        String?   @unique
   attempts     Int       @default(0)
   lastError    String?
+  lastErrorCode   Int?     // Meta error code of the last failure (account-level codes pause sending)
   reply        String?   // confirm | cancel | change | no_reply
   remindersSent Int      @default(0)
   repliedAt    DateTime?

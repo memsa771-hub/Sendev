@@ -5,7 +5,7 @@ import { useFetcher, useLoaderData } from "react-router";
 import db from "../db.server";
 import { audit, requireOps } from "../ops.server";
 import { getPlanCatalog, getSale, normalizeCode, setPlanCatalog, setSale } from "../lib/billing/pricing.server";
-import { DEFAULT_CATALOG, FEATURES, FEATURE_LABEL, PLANS, type Catalog, type Feature, type PlanName } from "../lib/billing/plans";
+import { DEFAULT_CATALOG, FEATURES, FEATURE_LABEL, PLANS, usd, type Catalog, type Feature, type PlanName } from "../lib/billing/plans";
 import { Badge, PageHead, When } from "../components/ui";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -222,7 +222,7 @@ export default function OpsPlans() {
             <button className="btn primary" disabled={ro || cat.state !== "idle"}>Save plans</button>
             {d.custom && <button type="button" className="btn ghost" disabled={ro || cat.state !== "idle"}
               onClick={() => confirm("Put every plan back to the default pricing?") && cat.submit({ intent: "catalog_reset" }, { method: "post" })}>Reset to default pricing</button>}
-            <span className="small faint">Default: {PLANS.filter((p) => p !== "Free").map((p) => `${p} $${DEFAULT_CATALOG[p].price}`).join(", ")}.</span>
+            <span className="small faint">Default: {PLANS.filter((p) => p !== "Free").map((p) => `${p} ${usd(DEFAULT_CATALOG[p].price)}`).join(", ")}.</span>
           </div>
         </div>
       </cat.Form>

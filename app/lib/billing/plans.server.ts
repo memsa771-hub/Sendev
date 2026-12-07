@@ -2,7 +2,7 @@
 // The database is the source of truth and is always checked on the server.
 // Plan details come from the Ops-editable catalog (pricing.server.ts); per-shop Ops overrides apply on top.
 import db from "../../db.server";
-import { PLANS, type Feature, type PlanName } from "./plans";
+import { PLANS, usd, type Feature, type PlanName } from "./plans";
 import { billingEvent, getPlanCatalog, type Catalog } from "./pricing.server";
 
 /** Where the current plan comes from. */
@@ -129,7 +129,7 @@ export async function activatePurchase(shop: string, purchase: { id: string; nam
   ]);
   await billingEvent({
     shop, type: "purchase", plan: name, amount, actor: "merchant",
-    detail: `${purchase.test ? "Test charge. " : ""}${quote && quote.amount !== quote.basePrice ? `$${quote.basePrice} less ${quote.source}${quote.coupon ? ` ${quote.coupon}` : ""}` : "Full price"}`,
+    detail: `${purchase.test ? "Test charge. " : ""}${quote && quote.amount !== quote.basePrice ? `${usd(quote.basePrice)} less ${quote.source}${quote.coupon ? ` ${quote.coupon}` : ""}` : "Full price"}`,
   });
   return true;
 }
@@ -207,7 +207,7 @@ export async function recordManualPayment(shop: string, plan: PlanName, amount: 
       update: { planName: plan, purchasedAt: now, periodEnds, status: "MANUAL" },
     }),
   ]);
-  return `${plan} plan paid manually ($${amount}${reference ? `, ref ${reference}` : ""}), until ${periodEnds.toDateString()}.`;
+  return `${plan} plan paid manually (${usd(amount)}${reference ? `, ref ${reference}` : ""}), until ${periodEnds.toDateString()}.`;
 }
 
 /** Ops: extra messages for the current period only. */

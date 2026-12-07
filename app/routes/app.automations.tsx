@@ -129,7 +129,7 @@ export default function Automations() {
   const { s, built, rules, waits, results, templates, locked } = useLoaderData<typeof loader>();
   const f = useFetcher<typeof action>();
   const toast = useToast();
-  const [form, setForm] = useState({ ...blank, template: templates[0]?.id ?? "" });
+  const [form, setForm] = useState(blank);
   const [tried, setTried] = useState(false);
   const post = (data: Record<string, string | boolean | string[]>) => f.submit(data, { method: "post", encType: "application/json" });
 
@@ -137,7 +137,7 @@ export default function Automations() {
     if (f.state !== "idle" || !f.data) return;
     toast(f.data.message, !f.data.ok);
     if (f.data.ok && f.data.message === "Rule created") {
-      setForm({ ...blank, template: templates[0]?.id ?? "" });
+      setForm(blank);
       setTried(false);
     }
   }, [f.state, f.data]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -284,7 +284,9 @@ export default function Automations() {
               <s-select label="Template" value={form.template} disabled={!templates.length} error={show("template")}
                 details={chosen?.marketing ? "Offer message: only sent to customers who signed up for WhatsApp offers." : "Ready-made messages approved by WhatsApp. Name, order number and store are filled in for you."}
                 onChange={(e) => setForm({ ...form, template: val(e), custom: [] })}>
-                {templates.length ? templates.map((x) => <s-option key={x.id} value={x.id}>{`${x.title}${x.marketing ? " · Offer" : ""}`}</s-option>) : <s-option value="">No templates available yet</s-option>}
+                {templates.length
+                  ? [<s-option key="" value="">Choose a template</s-option>, ...templates.map((x) => <s-option key={x.id} value={x.id}>{`${x.title}${x.marketing ? " · Offer" : ""}`}</s-option>)]
+                  : <s-option value="">No templates available yet</s-option>}
               </s-select>
               {chosen?.custom.map((l, i) => (
                 <s-text-field key={`${chosen.id}-${i}`} label={l} value={form.custom[i] ?? ""} error={tried && !form.custom[i]?.trim() ? `Enter the ${l.toLowerCase()}` : undefined}
@@ -300,7 +302,14 @@ export default function Automations() {
           <s-banner tone="info">{summary}</s-banner>
           <s-stack direction="inline" justifyContent="end">
             <s-button variant="primary" loading={f.state !== "idle"}
-              onClick={() => { setTried(true); if (!Object.values(problems).some(Boolean)) post({ intent: "create", ...form, custom: chosen?.custom.map((_, i) => form.custom[i] ?? "") ?? [] }); }}>Add rule</s-button>
+              onClick={() => {
+                setTried(true);
+                if (Object.values(problems).some(Boolean)) return;
+                // An offer on every single order is rarely intended: ask first.
+                if (form.action === "send" && chosen?.marketing && !form.field
+                  && !window.confirm(`"${chosen.title}" is an offer, and this rule has no condition, so it goes out for every order (${TRIGGER[form.trigger].toLowerCase()}) to customers who signed up for offers. Add it anyway?`)) return;
+                post({ intent: "create", ...form, custom: chosen?.custom.map((_, i) => form.custom[i] ?? "") ?? [] });
+              }}>Add rule</s-button>
           </s-stack>
         </s-stack>
       </Section>

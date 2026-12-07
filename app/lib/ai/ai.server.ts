@@ -7,7 +7,7 @@ import { byMessageType, campaignPerformance, cartRecovery, codOutcomes, optIns, 
 import { AiError, PROVIDERS, isProvider, platformKey, runAgent, type AgentResult, type Provider, type ToolDef } from "./aiProviders.server";
 import { getConnection } from "../whatsapp/config.server";
 import { decrypt } from "../core/crypto.server";
-import { FEATURE_LABEL, INCLUDED_EVERYWHERE, PLANS, aiQuestions } from "../billing/plans";
+import { FEATURE_LABEL, INCLUDED_EVERYWHERE, PLANS, aiQuestions, usd } from "../billing/plans";
 import { getPlanCatalog, type Catalog } from "../billing/pricing.server";
 import { planStatus } from "../billing/plans.server";
 import { getSettings } from "../core/settings.server";
@@ -26,7 +26,7 @@ const planText = (cat: Catalog) => PLANS.map((p) => {
   const length = p === "Free" ? `${i.days} days from install` : `${i.days >= 90 ? `${Math.round(i.days / 30)} months` : `${i.days} days`}`;
   const extra = i.features.map((f) => FEATURE_LABEL[f]).join("; ") || "the basics only";
   const ai = i.aiTokens === null ? "unlimited AI Command" : `AI Command for about ${aiQuestions(i.aiTokens).toLocaleString("en-US")} questions a month`;
-  return `- ${p}: $${i.price} one-time, lasts ${length}, ${i.messages === null ? "unlimited" : i.messages.toLocaleString("en-US")} messages, ${i.seats === null ? "unlimited" : i.seats} inbox seat(s), ${ai}. Adds: ${extra}.`;
+  return `- ${p}: ${usd(i.price)} one-time, lasts ${length}, ${i.messages === null ? "unlimited" : i.messages.toLocaleString("en-US")} messages, ${i.seats === null ? "unlimited" : i.seats} inbox seat(s), ${ai}. Adds: ${extra}.`;
 }).join("\n");
 const PLAN_SLOT = "{{PLAN_LINES}}";
 const systemPrompt = async () => CONSTITUTION.replace(PLAN_SLOT, planText(await getPlanCatalog()));
@@ -101,7 +101,7 @@ const windowSchema = { type: "object" as const, properties: days, required: ["da
 const TOOLS: ToolDef[] = [
   { name: "get_whatsapp_funnel", description: "Messages sent, delivered, read and failed, with rates and counts by Meta category.", parameters: windowSchema },
   { name: "get_message_types", description: "Per message type (order confirmation, COD verification, shipping, cart recovery, campaigns, other): sent, delivery rate, read rate, failed, and COD reply rate.", parameters: windowSchema },
-  { name: "get_cod_outcomes", description: "COD verification results: confirmed, cancelled, change requests, no reply (RTO risk), confirm rate, average response time.", parameters: windowSchema },
+  { name: "get_cod_outcomes", description: "COD verification results: confirmed, cancelled, change requests, no reply (RTO risk), orders still waiting, confirm rate (confirmed out of COD orders with an answer, not counting those still waiting), average response time.", parameters: windowSchema },
   { name: "get_cart_recovery", description: "Abandoned carts, carts messaged, carts recovered, recovery rate and revenue recovered.", parameters: windowSchema },
   { name: "get_opt_ins", description: "WhatsApp opt-ins, opt-outs and opt-in rate.", parameters: windowSchema },
   {

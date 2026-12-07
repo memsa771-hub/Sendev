@@ -1,6 +1,7 @@
 // Meta (WhatsApp Cloud API) webhook: delivery statuses, customer replies and template review results.
 // Configure in Meta: Callback URL = <app url>/webhooks/whatsapp, Verify token = WHATSAPP_WEBHOOK_VERIFY_TOKEN,
 // and subscribe to the "messages" and "message_template_status_update" fields.
+import { clearAccountIssue, isAccountError, recordAccountIssue } from "../lib/whatsapp/accountHealth.server";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import db from "../db.server";
 import { META_APP_SECRET, WEBHOOK_VERIFY_TOKEN, getConnection } from "../lib/whatsapp/config.server";
@@ -51,7 +52,7 @@ type Value = {
     id: string;
     status: string;
     timestamp?: string; // unix seconds
-    errors?: { title?: string; message?: string }[];
+    errors?: { code?: number; title?: string; message?: string }[];
     pricing?: { billable?: boolean; category?: string; type?: string };
   }[];
   messages?: (Inbound & { id?: string; button?: { payload?: string; text?: string } })[];
@@ -83,7 +84,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           .catch(logFail("template status"));
         continue;
       }
-      for (const s of value.statuses ?? []) await handleStatus(s).catch(logFail("status"));
+      for (const s of value.statuses ?? []) await handleStatus(s, value.metadata?.phone_number_id).catch(logFail("status"));
       for (const m of value.messages ?? []) {
         await handleInbound(m, value.metadata?.phone_number_id).catch(logFail("reply"));
       }
@@ -93,8 +94,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   return new Response("OK");
 };
 
-async function handleStatus(s: NonNullable<Value["statuses"]>[number]) {
+async function handleStatus(s: NonNullable<Value["statuses"]>[number], phoneNumberId?: string) {
   await db.chatMessage.updateMany({ where: { wamid: s.id }, data: { status: s.status } });
+  // Something reached the customer: any account-level issue on this number is over.
+  if (phoneNumberId && (s.status === "delivered" || s.status === "read")) await clearAccountIssue(phoneNumberId);
   const msg = await db.message.findUnique({ where: { wamid: s.id } });
   if (!msg) return;
   // Delivery times and Meta's charge for the Logs (each report can arrive out of order).
@@ -107,9 +110,14 @@ async function handleStatus(s: NonNullable<Value["statuses"]>[number]) {
   if (Object.keys(details).length) await db.message.update({ where: { id: msg.id }, data: details });
   if (s.status === "failed") {
     const err = s.errors?.[0];
+    const text = err?.message || err?.title || "Failed";
+    // A whole-account problem (e.g. Meta billing): hold sending from this number and warn merchant and Ops.
+    if (phoneNumberId && isAccountError(err?.code)) await recordAccountIssue(phoneNumberId, err!.code!, text);
+    // Reports can arrive out of order: a message already delivered or read stays that way.
+    if (msg.status === "delivered" || msg.status === "read") return;
     await db.message.update({
       where: { id: msg.id },
-      data: { status: "failed", lastError: err?.message || err?.title || "Failed" },
+      data: { status: "failed", lastError: text, lastErrorCode: err?.code ?? null },
     });
   } else if ((STATUS_RANK[s.status] ?? 0) > (STATUS_RANK[msg.status] ?? 0)) {
     await db.message.update({ where: { id: msg.id }, data: { status: s.status } });

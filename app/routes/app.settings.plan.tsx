@@ -4,7 +4,7 @@ import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { activatePurchase, grantPlan, planStatus } from "../lib/billing/plans.server";
-import { FEATURES, FEATURE_LABEL, INCLUDED_EVERYWHERE, PLANS, aiQuestions, durationLabel, type Feature, type PlanName } from "../lib/billing/plans";
+import { FEATURES, FEATURE_LABEL, INCLUDED_EVERYWHERE, PLANS, aiQuestions, usd, durationLabel, type Feature, type PlanName } from "../lib/billing/plans";
 import { billingEvent, couponProblem, getPlanCatalog, getSale, normalizeCode, offerFor } from "../lib/billing/pricing.server";
 import { updateSettings } from "../lib/core/settings.server";
 import { useT, useToast } from "../components/admin";
@@ -117,7 +117,11 @@ export default function Plan() {
     if (f.state === "idle" && f.data && "message" in f.data) toast(String(f.data.message));
   }, [f.state, f.data]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (c.state === "idle" && c.data && "message" in c.data) toast(String(c.data.message), "error" in c.data);
+    if (c.state === "idle" && c.data && "message" in c.data) {
+      toast(String(c.data.message), "error" in c.data);
+      // Keep a rejected code in the field so a typo can be fixed; clear it once it's applied.
+      if (!("error" in c.data)) setCode("");
+    }
   }, [c.state, c.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const status = d.devStore
@@ -171,8 +175,8 @@ export default function Plan() {
                         {current ? <Badge tone="yes">Current</Badge> : p === "Standard" ? <Badge tone="brand">Popular</Badge> : null}
                       </div>
                       <div className="price">
-                        {offer.percent > 0 && <s>${info.price}</s>}
-                        {info.price ? `$${offer.price}` : "Free"}
+                        {offer.percent > 0 && <s>{usd(info.price)}</s>}
+                        {info.price ? usd(offer.price) : "Free"}
                       </div>
                       <div className="per">{info.price ? `for ${durationLabel(info.days)}` : `for ${durationLabel(info.days)}, no card needed`}</div>
                       {offer.percent > 0 && <div className="per off">{offer.label}</div>}
@@ -209,7 +213,7 @@ export default function Plan() {
           <div style={{ padding: "0 20px 16px" }}>
             <s-stack direction="inline" gap="base" alignItems="end">
               <s-text-field label="Code" value={code} placeholder={d.coupon ?? "e.g. LAUNCH20"} onInput={(e) => setCode((e.target as HTMLInputElement).value)} />
-              <s-button loading={c.state !== "idle"} disabled={!code.trim()} onClick={() => { c.submit({ intent: "coupon", code }, { method: "post" }); setCode(""); }}>Apply</s-button>
+              <s-button loading={c.state !== "idle"} disabled={!code.trim()} onClick={() => c.submit({ intent: "coupon", code }, { method: "post" })}>Apply</s-button>
               {d.coupon && <s-button variant="tertiary" onClick={() => c.submit({ intent: "coupon", code: "" }, { method: "post" })}>Remove</s-button>}
             </s-stack>
           </div>

@@ -5,6 +5,9 @@ export type Feature = "cart" | "automations" | "selfservice" | "otp" | "campaign
 
 export const PLANS: PlanName[] = ["Free", "Basic", "Standard", "Business"];
 
+/** "$10" for whole dollars, "$8.50" otherwise (never "$8.5"). */
+export const usd = (n: number) => `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
+
 export const PLAN_INFO: Record<PlanName, { price: number; days: number; messages: number | null; seats: number | null; aiTokens: number | null; support: string }> = {
   Free: { price: 0, days: 7, messages: 50, seats: 1, aiTokens: 150_000, support: "Community support" },
   Basic: { price: 5, days: 30, messages: 1500, seats: 1, aiTokens: 1_000_000, support: "Email support" },

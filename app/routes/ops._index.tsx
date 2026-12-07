@@ -1,4 +1,5 @@
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import { allAccountIssues } from "../lib/whatsapp/accountHealth.server";
 import { Form, Link, useFetcher, useLoaderData, useSearchParams } from "react-router";
 import db from "../db.server";
 import { audit, requireOps } from "../ops.server";
@@ -42,6 +43,11 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     db.message.count({ where: { status: "failed", createdAt: { gte: new Date(Date.now() - DAY) } } }),
     db.platformConfig.findUnique({ where: { key: "banner" } }),
   ]);
+  const issues = await allAccountIssues();
+  // Delivery rates are over messages Meta accepted (they have a wamid), including ones it reported failed later.
+  const accepted = await db.message.groupBy({ by: ["shop"], where: { createdAt: { gte: since }, wamid: { not: null } }, _count: true });
+  // Which shops send from each number with a problem.
+  const conns = await db.wabaConnection.findMany({ where: { phoneNumberId: { in: issues.map((i) => i.phoneNumberId) } }, select: { shop: true, phoneNumberId: true } });
 
   const live = new Set(installed.map((i) => i.shop));
   const [profiles, jobs, tiers, exportsList, lastMsg] = await Promise.all([
@@ -69,7 +75,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     const s = settings.find((x) => x.shop === shop);
     const rows = byShop.filter((r) => r.shop === shop);
     const n = (st: string[]) => rows.filter((r) => st.includes(r.status)).reduce((a, r) => a + r._count, 0);
-    const reached = n(["sent", "delivered", "read"]);
+    const reached = accepted.find((a) => a.shop === shop)?._count ?? 0;
     return {
       shop,
       status: !live.has(shop) ? "uninstalled" : s?.suspended ? "suspended" : "active",
@@ -86,7 +92,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     };
   });
   const count = (st: string[]) => sent7.filter((r) => st.includes(r.status)).reduce((a, r) => a + r._count, 0);
-  const reached = count(["sent", "delivered", "read"]);
+  const reached = accepted.reduce((a, x) => a + x._count, 0);
 
   return {
     role,
@@ -101,9 +107,13 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     jobs: jobNames.map((j) => ({ job: j, ok: jobCount(j, true), failed: jobCount(j, false) })),
     tierRate,
     exportsList: exportsList.map((x) => ({ id: x.id, at: x.createdAt.toISOString(), expired: Date.now() - x.createdAt.getTime() > EXPORT_DAYS * DAY })),
+    accountIssues: issues.map((i) => ({
+      ...i,
+      who: i.phoneNumberId === process.env.WHATSAPP_PHONE_NUMBER_ID ? "Shared number (all shops without their own)" : conns.filter((c) => c.phoneNumberId === i.phoneNumberId).map((c) => c.shop).join(", ") || "Unknown shop",
+    })),
     health: {
       deliveryRate: reached ? Math.round((count(["delivered", "read"]) / reached) * 1000) / 10 : null,
-      sent7d: reached + count(["failed"]),
+      sent7d: count(["sent", "delivered", "read", "failed"]),
       failed24h: failed24,
       queueDepth: queued.reduce((a, r) => a + r._count, 0),
       byTier: Object.fromEntries(queued.map((r) => [r.priority, r._count])) as Record<number, number>,
@@ -150,7 +160,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 const TONE: Record<string, Tone> = { active: "yes", suspended: "no", uninstalled: "" };
 
 export default function OpsHome() {
-  const { role, banner, health, shops, versions, countries, cities, jobs, tierRate, exportsList, qualityWatch } = useLoaderData<typeof loader>();
+  const { role, banner, health, shops, versions, countries, cities, jobs, tierRate, exportsList, qualityWatch, accountIssues } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const [params] = useSearchParams();
   const ro = role !== "full";
@@ -158,6 +168,12 @@ export default function OpsHome() {
   return (
     <>
       <PageHead title="Shops & health" lede={ro ? "Read-only access: you can view everything but not change it." : "Every shop running the app, and the shared send queue."} />
+      {accountIssues.map((i) => (
+        <div key={i.phoneNumberId} className="err" style={{ marginBottom: 12, padding: "10px 14px", borderRadius: 8, background: "var(--no-soft, #fdecec)" }}>
+          <b>WhatsApp can&apos;t send from number {i.phoneNumberId}</b> ({i.who}): {i.message} Meta: “{i.meta}” (code {i.code}), since <When at={i.since} />.
+          {" "}Sending from this number is held and retried every 30 minutes; the alert clears when Meta delivers a message again. Failed messages can be resent from each shop&apos;s page.
+        </div>
+      ))}
       <div className="card kpis" style={{ marginBottom: 16 }}>
         <div className="kpi hero"><div className="kpi-l">Delivery rate · 7 days</div><div className="kpi-v">{health.deliveryRate ?? "—"}{health.deliveryRate !== null && "%"}</div><div className="kpi-d">{num(health.sent7d)} messages</div></div>
         <div className="kpi"><div className="kpi-l">Queue depth</div><div className="kpi-v">{health.queueDepth}</div><div className="kpi-d">P0 {health.byTier[0] ?? 0} · P1 {health.byTier[1] ?? 0} · P2 {health.byTier[2] ?? 0} · P3 {health.byTier[3] ?? 0}</div></div>

@@ -7,7 +7,7 @@ import db from "../db.server";
 import { audit, requireOps } from "../ops.server";
 import { addBonusMessages, endPlan, extendPlan, grantPlan, planStatus, recordManualPayment } from "../lib/billing/plans.server";
 import { FEATURES, billingEvent, getPlanCatalog, getSale, offerFor } from "../lib/billing/pricing.server";
-import { FEATURE_LABEL, PLANS, type Feature, type PlanName } from "../lib/billing/plans";
+import { FEATURE_LABEL, PLANS, usd, type Feature, type PlanName } from "../lib/billing/plans";
 import { aiAllowance } from "../lib/ai/ai.server";
 import { getSettings, updateSettings } from "../lib/core/settings.server";
 import { Badge, PageHead, ShopTabs, When, num } from "../components/ui";
@@ -297,7 +297,7 @@ export default function ShopBilling() {
             </div>
             <input className="input" name="note" defaultValue={d.s.discountNote} placeholder="Reason (internal)" disabled={ro || busy} aria-label="Discount reason" />
             <div className="row"><button className="btn" disabled={ro || busy}>Save discount</button><span className="small faint">Empty % removes it.</span></div>
-            <div className="small faint">What this shop pays now: {d.offers.map((o) => `${o.plan} $${o.price}${o.percent ? ` (was $${o.base}, ${o.source === "shop" ? "shop discount" : o.source === "sale" ? "sale" : `code ${o.coupon}`})` : ""}`).join(" · ")}</div>
+            <div className="small faint">What this shop pays now: {d.offers.map((o) => `${o.plan} ${usd(o.price)}${o.percent ? ` (was ${usd(o.base)}, ${o.source === "shop" ? "shop discount" : o.source === "sale" ? "sale" : `code ${o.coupon}`})` : ""}`).join(" · ")}</div>
             {d.s.coupon && <div className="row small">Merchant applied code <b className="mono">{d.s.coupon}</b><button type="button" className="btn sm ghost" disabled={ro || busy} onClick={() => post({ intent: "coupon_clear" })}>Remove</button></div>}
           </f.Form>
 
@@ -344,7 +344,7 @@ export default function ShopBilling() {
         <div style={{ overflowX: "auto" }}><table className="tbl">
           <thead><tr><th>Time</th><th>What</th><th>Detail</th><th className="r">Amount</th><th>By</th></tr></thead>
           <tbody>{d.events.map((e) => (
-            <tr key={e.id}><td className="small faint"><When at={e.at} /></td><td className="mono small">{e.type}</td><td className="small">{e.detail}</td><td className="r num">{e.amount !== null ? `$${e.amount}` : ""}</td><td className="small">{e.actor}</td></tr>
+            <tr key={e.id}><td className="small faint"><When at={e.at} /></td><td className="mono small">{e.type}</td><td className="small">{e.detail}</td><td className="r num">{e.amount !== null ? usd(e.amount) : ""}</td><td className="small">{e.actor}</td></tr>
           ))}</tbody>
         </table></div>
         {!d.events.length && <div className="empty">Nothing yet.</div>}

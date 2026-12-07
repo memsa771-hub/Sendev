@@ -3,7 +3,7 @@ import { Link, useFetcher, useLoaderData } from "react-router";
 import db from "../db.server";
 import { audit, requireOps } from "../ops.server";
 import { extendPlan, planStatus } from "../lib/billing/plans.server";
-import { PLANS } from "../lib/billing/plans";
+import { PLANS, usd } from "../lib/billing/plans";
 import { updateSettings } from "../lib/core/settings.server";
 import { Badge, PageHead, When, num } from "../components/ui";
 import { billingEvent } from "../lib/billing/pricing.server";
@@ -129,7 +129,7 @@ export default function OpsBilling() {
           <thead><tr><th>Time</th><th>Shop</th><th>What</th><th>Detail</th><th className="r">Amount</th><th>By</th></tr></thead>
           <tbody>{d.events.map((e) => (
             <tr key={e.id}><td className="small faint"><When at={e.at} /></td><td className="mono small"><Link className="link" to={`/ops/shops/${encodeURIComponent(e.shop)}/billing`}>{e.shop}</Link></td>
-              <td className="mono small">{e.type}</td><td className="small">{e.detail}</td><td className="r num">{e.amount !== null ? `$${e.amount}` : ""}</td><td className="small">{e.actor}</td></tr>
+              <td className="mono small">{e.type}</td><td className="small">{e.detail}</td><td className="r num">{e.amount !== null ? usd(e.amount) : ""}</td><td className="small">{e.actor}</td></tr>
           ))}</tbody>
         </table></div>
         {!d.events.length && <div className="empty">No billing events yet.</div>}

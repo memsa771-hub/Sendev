@@ -4,6 +4,7 @@
 //   can never overtake its own order's confirmation.
 // - Failed sends retry with backoff; non-retryable Meta errors fail immediately.
 // Runs in-process; swap for BullMQ + Redis once there are several app instances.
+import { HOLD_MS, accountIssue, holdUntil, isAccountError, recordAccountIssue } from "./accountHealth.server";
 import { randomUUID } from "node:crypto";
 import db from "../../db.server";
 import { GRAPH_VERSION, getConnection } from "./config.server";
@@ -142,8 +143,14 @@ async function sendOne(id: string) {
     if (risky && msg.orderId) await tagOrder(msg.shop, msg.orderId, ["High risk"]).catch(() => {});
   }
 
+  const conn = await getConnection(msg.shop);
+  // The number has an account-level problem (e.g. Meta billing): wait instead of failing every message.
+  const hold = conn ? holdUntil(await accountIssue(conn.phoneNumberId)) : null;
+  if (hold) {
+    await db.message.update({ where: { id }, data: { status: "queued", attempts: { decrement: 1 }, availableAt: hold } });
+    return;
+  }
   try {
-    const conn = await getConnection(msg.shop);
     if (!conn) throw new WhatsAppError("WhatsApp is not connected for this shop", 400);
     const params = JSON.parse(msg.params) as string[];
     const body = msg.templateName === "cod_otp"
@@ -152,16 +159,27 @@ async function sendOne(id: string) {
     const wamid = await sendMessage(conn, body);
     await db.message.update({
       where: { id },
-      data: { status: "sent", wamid, sentAt: new Date(), lastError: null },
+      data: { status: "sent", wamid, sentAt: new Date(), lastError: null, lastErrorCode: null },
     });
   } catch (e) {
     const err = e instanceof WhatsAppError ? e : new WhatsAppError(String((e as Error)?.message ?? e), 500);
+    if (conn && isAccountError(err.code)) {
+      // Account-level: keep the message waiting (attempt not counted) and hold the number.
+      await recordAccountIssue(conn.phoneNumberId, err.code!, err.message);
+      await db.message.update({
+        where: { id },
+        data: { status: "queued", attempts: { decrement: 1 }, lastError: err.message, lastErrorCode: err.code ?? null, availableAt: new Date(Date.now() + HOLD_MS) },
+      });
+      logJob("send_message", false, err.message);
+      return;
+    }
     const giveUp = !err.retryable || msg.attempts >= MAX_ATTEMPTS;
     await db.message.update({
       where: { id },
       data: {
         status: giveUp ? "failed" : "queued",
         lastError: err.message,
+        lastErrorCode: err.code ?? null,
         availableAt: new Date(Date.now() + 2 ** msg.attempts * 30_000),
       },
     });

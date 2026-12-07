@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.0.1] — 2026-12-07
+
+Fixes from the QA findings report of 6 December 2026.
+
+### Fixed
+- **WhatsApp account problems are no longer silent (BUG-04).** Meta's error code is stored with each failed message. Account-level errors (billing/payment, restricted account, number not registered, revoked token) hold sending from that number instead of failing every message, show a banner on the merchant Dashboard and an alert in Ops → Shops & health, and clear automatically when Meta delivers a message again.
+- **Delivery and failure rates (BUG-01).** "Sent" now counts every message Meta accepted, including ones it reported as failed later, so delivery can't be overstated and failed % never passes 100%. Applies to Analytics, campaigns, the daily chart, Ops health and AI Command.
+- **One COD confirmation rate (BUG-02).** Dashboard, Analytics, Ops and AI Command all use confirmed ÷ COD orders with an answer; orders still waiting are shown separately.
+- **Automation rules (BUG-03).** No template is preselected, and adding an offer (marketing) template on every order asks for confirmation first.
+- **Out-of-order status reports (BUG-05).** A late "failed" report no longer overwrites a delivered or read message.
+- **Prices (BUG-06).** Shown as "$8.50", not "$8.5", on the merchant Plan page and in Ops.
+- **Discount code (OBS-07).** A rejected code stays in the field so it can be corrected.
+
 ## [1.0.0] — 2026-12-05
 
 First production release.

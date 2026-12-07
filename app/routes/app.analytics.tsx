@@ -192,7 +192,7 @@ export default function Analytics() {
               <Kpi hero label="Messages sent" value={d.funnel.sent.toLocaleString()} detail={<><Delta now={d.funnel.sent} before={d.previous.sent} /> vs previous {d.days} days</>} />
               <Kpi label="Delivered" value={`${d.funnel.deliveryRate}%`} detail={<><Delta now={d.funnel.deliveryRate} before={d.previous.deliveryRate} points /> was {d.previous.deliveryRate}%</>} />
               <Kpi label="Read" value={`${d.funnel.readRate}%`} detail={<><Delta now={d.funnel.readRate} before={d.previous.readRate} points /> was {d.previous.readRate}%</>} />
-              <Kpi label="Failed" value={d.funnel.failed.toLocaleString()} detail={<><Delta now={d.funnel.failed} before={d.previous.failed} lowerIsBetter /> {d.funnel.sent ? `${Math.round((d.funnel.failed / d.funnel.sent) * 1000) / 10}% not delivered` : ""}</>} />
+              <Kpi label="Failed" value={d.funnel.failed.toLocaleString()} detail={<><Delta now={d.funnel.failed} before={d.previous.failed} lowerIsBetter /> {d.funnel.failed ? `${d.funnel.failedRate}% of messages` : ""}</>} />
             </Kpis>
 
             <div className="an-grid">

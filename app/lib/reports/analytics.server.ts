@@ -10,13 +10,30 @@ const range = (days: number, offsetDays = 0): Range => ({ gte: since(days, offse
 const category = (type: string) =>
   type.startsWith("campaign:") || type.startsWith("cart_") ? "marketing" : type === "cod_order_verification" ? "utility or authentication" : "utility";
 
+/**
+ * Rates for a set of messages. "sent" counts every message Meta accepted (it has a wamid), including ones Meta
+ * reported as failed later, so delivery can't look better than it is. Failed % is over every message we tried
+ * to send (accepted by Meta + refused before reaching it), so it never passes 100%.
+ */
+function rates(all: { status: string; _count: number }[], accepted: { status: string; _count: number }[]) {
+  const n = (rows: typeof all, st: string[]) => rows.filter((r) => st.includes(r.status)).reduce((a, r) => a + r._count, 0);
+  const sent = n(accepted, [...REACHED, "failed"]);
+  const failed = n(all, ["failed"]);
+  const attempted = sent + (failed - n(accepted, ["failed"]));
+  const delivered = n(all, ["delivered", "read"]);
+  const read = n(all, ["read"]);
+  return { sent, delivered, read, failed, deliveryRate: pct(delivered, sent), readRate: pct(read, sent), failedRate: pct(failed, attempted) };
+}
+
 export async function whatsappFunnel(shop: string, days: number, offsetDays = 0) {
-  const rows = await db.message.groupBy({ by: ["type", "status"], where: { shop, createdAt: range(days, offsetDays) }, _count: true });
-  const n = (st: string[]) => rows.filter((r) => st.includes(r.status)).reduce((a, r) => a + r._count, 0);
-  const sent = n(REACHED);
+  const where = { shop, createdAt: range(days, offsetDays) };
+  const [rows, accepted] = await Promise.all([
+    db.message.groupBy({ by: ["type", "status"], where, _count: true }),
+    db.message.groupBy({ by: ["type", "status"], where: { ...where, wamid: { not: null } }, _count: true }),
+  ]);
   const byCategory: Record<string, number> = {};
   for (const r of rows.filter((x) => REACHED.includes(x.status))) byCategory[category(r.type)] = (byCategory[category(r.type)] ?? 0) + r._count;
-  return { sent, delivered: n(["delivered", "read"]), read: n(["read"]), failed: n(["failed"]), deliveryRate: pct(n(["delivered", "read"]), sent), readRate: pct(n(["read"]), sent), byCategory };
+  return { ...rates(rows, accepted), byCategory };
 }
 
 /** Message-type groups shown in Analytics, in display order. */
@@ -42,18 +59,18 @@ export function messageGroup(type: string): MessageGroup {
 /** Sent, delivered, read, failed and replied per message type, with rates over messages that reached Meta. */
 export async function byMessageType(shop: string, days: number, offsetDays = 0) {
   const where = { shop, createdAt: range(days, offsetDays) };
-  const [rows, replies] = await Promise.all([
+  const [rows, accepted, replies] = await Promise.all([
     db.message.groupBy({ by: ["type", "status"], where, _count: true }),
+    db.message.groupBy({ by: ["type", "status"], where: { ...where, wamid: { not: null } }, _count: true }),
     db.message.groupBy({ by: ["type"], where: { ...where, reply: { not: null } }, _count: true }),
   ]);
   return MESSAGE_GROUPS.map(([key, label]) => {
-    const mine = rows.filter((r) => messageGroup(r.type) === key);
-    const n = (st: string[]) => mine.filter((r) => st.includes(r.status)).reduce((a, r) => a + r._count, 0);
-    const sent = n(REACHED);
-    const replied = replies.filter((r) => messageGroup(r.type) === key).reduce((a, r) => a + r._count, 0);
+    const r = rates(rows.filter((x) => messageGroup(x.type) === key), accepted.filter((x) => messageGroup(x.type) === key));
+    const sent = r.sent;
+    const replied = replies.filter((x) => messageGroup(x.type) === key).reduce((a, x) => a + x._count, 0);
     return {
-      key, label, sent, failed: n(["failed"]),
-      deliveryRate: pct(n(["delivered", "read"]), sent), readRate: pct(n(["read"]), sent),
+      key, label, sent, failed: r.failed,
+      deliveryRate: r.deliveryRate, readRate: r.readRate,
       // Only COD verification records a button reply on the message itself.
       replyRate: key === "cod" ? pct(replied, sent) : null,
     };
@@ -66,6 +83,9 @@ export async function codOutcomes(shop: string, days: number, offsetDays = 0) {
     select: { reply: true, createdAt: true, repliedAt: true, templateName: true },
   });
   const count = (r: string | null) => rows.filter((m) => m.reply === r).length;
+  // Rates are over COD orders with an outcome (confirmed, cancelled, change, no reply). Orders still waiting
+  // for an answer aren't "not confirmed" yet; they are counted separately. Same definition as the Dashboard.
+  const decided = rows.filter((m) => m.reply && m.reply !== "store_cancelled").length;
   const answered = rows.filter((m) => m.repliedAt && ["confirm", "cancel", "change"].includes(m.reply ?? ""));
   const avg = answered.length ? answered.reduce((a, m) => a + (m.repliedAt!.getTime() - m.createdAt.getTime()), 0) / answered.length / 60_000 : 0;
   return {
@@ -76,8 +96,9 @@ export async function codOutcomes(shop: string, days: number, offsetDays = 0) {
     noReplyRtoRisk: count("no_reply"),
     waiting: count(null),
     otpVerificationsSent: rows.filter((m) => m.templateName === "cod_otp").length,
-    confirmRate: pct(count("confirm"), rows.length),
-    rtoRiskRate: pct(count("no_reply") + count("cancel"), rows.length),
+    decided,
+    confirmRate: pct(count("confirm"), decided),
+    rtoRiskRate: pct(count("no_reply") + count("cancel"), decided),
     avgResponseMinutes: Math.round(avg),
   };
 }
@@ -111,10 +132,14 @@ export async function campaignPerformance(shop: string, days: number, name?: str
     orderBy: { createdAt: "desc" },
     take: 20,
   });
-  const rows = await db.message.groupBy({ by: ["campaignId", "status"], where: { shop, campaignId: { in: list.map((c) => c.id) } }, _count: true });
+  const where = { shop, campaignId: { in: list.map((c) => c.id) } };
+  const [rows, accepted] = await Promise.all([
+    db.message.groupBy({ by: ["campaignId", "status"], where, _count: true }),
+    db.message.groupBy({ by: ["campaignId", "status"], where: { ...where, wamid: { not: null } }, _count: true }),
+  ]);
   return list.map((c) => {
-    const n = (st: string[]) => rows.filter((r) => r.campaignId === c.id && st.includes(r.status)).reduce((a, r) => a + r._count, 0);
-    return { name: c.name, status: c.status, segment: c.segmentName, sent: n(REACHED), delivered: n(["delivered", "read"]), read: n(["read"]), failed: n(["failed"]) };
+    const x = rates(rows.filter((r) => r.campaignId === c.id), accepted.filter((r) => r.campaignId === c.id));
+    return { name: c.name, status: c.status, segment: c.segmentName, sent: x.sent, delivered: x.delivered, read: x.read, failed: x.failed };
   });
 }
 
@@ -123,21 +148,22 @@ const dayIn = (tz: string, d: Date) => new Intl.DateTimeFormat("en-CA", { timeZo
 
 /** Messages per day (store time zone): how many reached WhatsApp and how many were read. Oldest day first. */
 export async function dailyMessages(shop: string, days: number, timeZone: string) {
-  const rows = await db.message.findMany({ where: { shop, createdAt: range(days) }, select: { createdAt: true, status: true } });
+  // Reached WhatsApp = Meta accepted it (it has a wamid), whatever happened after.
+  const rows = await db.message.findMany({ where: { shop, createdAt: range(days), wamid: { not: null } }, select: { createdAt: true, status: true } });
   const out = Array.from({ length: days }, (_, i) => ({ day: dayIn(timeZone, new Date(Date.now() - (days - 1 - i) * 86_400_000)), sent: 0, read: 0 }));
   const at = new Map(out.map((d, i) => [d.day, i]));
   for (const m of rows) {
     const i = at.get(dayIn(timeZone, m.createdAt));
-    if (i === undefined || !REACHED.includes(m.status)) continue;
+    if (i === undefined) continue;
     out[i].sent++;
     if (m.status === "read") out[i].read++;
   }
   return out;
 }
 
-/** Sent → delivered → read → replied, over messages that reached WhatsApp in the period. */
+/** Sent → delivered → read → replied, over messages Meta accepted in the period (incl. ones that failed later). */
 export async function messageFunnel(shop: string, days: number) {
-  const where = { shop, createdAt: range(days), status: { in: REACHED } };
+  const where = { shop, createdAt: range(days), wamid: { not: null } };
   const [sent, delivered, read, replied] = await Promise.all([
     db.message.count({ where }),
     db.message.count({ where: { ...where, status: { in: ["delivered", "read"] } } }),
@@ -150,7 +176,7 @@ export async function messageFunnel(shop: string, days: number) {
 /** Six 0-100 health scores (higher is better) for the WhatsApp spider chart. */
 export function healthScores(x: {
   funnel: { deliveryRate: number; readRate: number };
-  cod: { total: number; confirmed: number; cancelled: number; changeRequested: number };
+  cod: { total: number; confirmed: number; cancelled: number; changeRequested: number; confirmRate: number };
   cart: { recoveryRate: number };
   opt: { optInRate: number };
 }) {
@@ -160,7 +186,7 @@ export function healthScores(x: {
     { key: "delivery", label: "Delivered", value: r(x.funnel.deliveryRate) },
     { key: "read", label: "Read", value: r(x.funnel.readRate) },
     { key: "reply", label: "COD replies", value: r(x.cod.total ? (answered / x.cod.total) * 100 : 0) },
-    { key: "confirm", label: "COD confirmed", value: r(x.cod.total ? (x.cod.confirmed / x.cod.total) * 100 : 0) },
+    { key: "confirm", label: "COD confirmed", value: r(x.cod.confirmRate) },
     { key: "cart", label: "Carts recovered", value: r(x.cart.recoveryRate) },
     { key: "optin", label: "Offer sign-ups", value: r(x.opt.optInRate) },
   ];

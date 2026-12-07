@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { accountIssue } from "../lib/whatsapp/accountHealth.server";
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
 import { Link, useFetcher, useLoaderData, useLocation, useNavigate } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
@@ -43,13 +44,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     getSettings(shop), getConnection(shop), getShopPlan(shop, admin), planStatus(shop), db.wabaConnection.count({ where: { shop } }),
   ]);
 
-  const [phone, meta, confirmations, previous, recovered, log] = await Promise.all([
+  const [phone, meta, confirmations, previous, recovered, log, issue] = await Promise.all([
     conn ? getPhoneInfo(conn) : null,
     conn ? listTemplates({ ...conn, version: GRAPH_VERSION }).catch(() => null) : null,
     db.message.findMany({ where: { shop, type: { in: CONFIRM_TYPES }, createdAt: { gte: since } }, select: { type: true, status: true, reply: true } }),
     db.message.findMany({ where: { shop, type: { in: CONFIRM_TYPES }, createdAt: { gte: before, lt: since } }, select: { type: true, status: true, reply: true } }),
     db.checkout.findMany({ where: { shop, status: "recovered", abandonedAt: { gte: since } }, select: { total: true, currency: true } }),
     conn ? getShopTimezone(shop, admin).then((tz) => loadMessageLog(shop, query, tz, 25)) : null,
+    conn ? accountIssue(conn.phoneNumberId) : null,
   ]);
 
   // --- Headline numbers ---
@@ -71,7 +73,17 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // --- One banner, only for something serious (Shopify: one banner at a time) ---
   const usedPct = planInfo.limit ? (planInfo.used / planInfo.limit) * 100 : 0;
   const banner =
-    phone?.quality_rating === "RED" ? { tone: "critical", heading: "Your WhatsApp quality rating is low", body: "Meta may limit your messages. Campaigns are paused until it recovers. Check what customers are blocking or reporting.", href: "/app/settings/whatsapp", cta: "View connection" }
+    // WhatsApp can't send at all (e.g. Meta billing): messages wait and go out once it is fixed.
+    issue ? {
+      tone: "critical",
+      heading: "WhatsApp messages can't be sent right now",
+      body: ownNumber
+        ? `${issue.message} New messages are waiting and go out automatically once it's fixed. Failed ones can be sent again from the message log.`
+        : "WhatsApp reported a problem with the app's sending account. Our team has been alerted. New messages are waiting and go out automatically once it's fixed.",
+      href: ownNumber ? "https://business.facebook.com/settings" : "/app/settings/whatsapp",
+      cta: ownNumber ? "Open Meta Business Settings" : "View connection",
+    }
+    : phone?.quality_rating === "RED" ? { tone: "critical", heading: "Your WhatsApp quality rating is low", body: "Meta may limit your messages. Campaigns are paused until it recovers. Check what customers are blocking or reporting.", href: "/app/settings/whatsapp", cta: "View connection" }
     : rejected.length ? { tone: "critical", heading: `WhatsApp rejected ${rejected.length} message template${rejected.length === 1 ? "" : "s"}`, body: "Those messages can't be sent until WhatsApp approves a new version. Our team handles this; contact us if it lasts more than a day.", href: "/app/settings/templates", cta: "View templates" }
     : usedPct >= 80 && usedPct < 100 ? { tone: "warning", heading: `You've used ${Math.round(usedPct)}% of your ${planInfo.plan} plan's messages`, body: "When they run out, new messages stop until you choose a plan.", href: "/app/settings/plan", cta: "View plans" }
     : phone?.quality_rating === "YELLOW" ? { tone: "warning", heading: "Your WhatsApp quality rating is medium", body: "Fewer customers blocking or reporting your messages keeps it up.", href: "/app/settings/whatsapp", cta: "View connection" }
@@ -320,7 +332,7 @@ export default function Dashboard() {
                 <CodBar b={d.kpis.breakdown} />
               </Metric>
               <Metric icon="shield" label="Unwanted orders stopped" value={d.kpis.stopped.toLocaleString()} tone="no">
-                {`${d.kpis.stoppedPct}% of COD orders cancelled before shipping`}
+                {`${d.kpis.stoppedPct}% of answered COD orders, cancelled before shipping`}
               </Metric>
               <Metric icon="cart" label="Cart revenue recovered" value={d.kpis.recovered} tone="info">
                 {`${d.kpis.recoveredCarts} cart${d.kpis.recoveredCarts === 1 ? "" : "s"} recovered`}
