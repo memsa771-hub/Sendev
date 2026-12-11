@@ -193,20 +193,22 @@ export type SegmentMember = { id: string; firstName: string | null; defaultPhone
 
 export async function segmentMembersPage(shop: string, segmentId: string, after: string | null) {
   const d = await gql<{
-    customerSegmentMembers: { totalCount: number; nodes: SegmentMember[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
+    customerSegmentMembers: { totalCount: number; edges: { node: SegmentMember }[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } };
   }>(
     shop,
     `#graphql
     query Members($segmentId: ID!, $after: String) {
       customerSegmentMembers(segmentId: $segmentId, first: 250, after: $after) {
         totalCount
-        nodes { id firstName defaultPhoneNumber { phoneNumber whatsAppMarketingConsent { state } } }
+        edges { node { id firstName defaultPhoneNumber { phoneNumber whatsAppMarketingConsent { state } } } }
         pageInfo { hasNextPage endCursor }
       }
     }`,
     { segmentId, after },
   );
-  return d?.customerSegmentMembers ?? null;
+  const c = d?.customerSegmentMembers;
+  // Segment member lists only come as edges (no "nodes" shortcut on this connection).
+  return c ? { totalCount: c.totalCount, nodes: c.edges.map((e) => e.node), pageInfo: c.pageInfo } : null;
 }
 
 // ---- COD risk and payment ----

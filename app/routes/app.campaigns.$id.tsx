@@ -28,8 +28,16 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
 
 export const action = async ({ request, params }: ActionFunctionArgs) => {
   const { session } = await authenticate.admin(request);
+  const form = await request.formData();
+  // A failed campaign (nothing was sent) can be tried again as it is; the job picks it up within a minute.
+  if (form.get("intent") === "retry") {
+    const sent = await db.message.count({ where: { shop: session.shop, campaignId: params.id } });
+    if (sent) return { message: "Some messages already went out, so create a new campaign instead.", error: true };
+    const r = await db.campaign.updateMany({ where: { id: params.id, shop: session.shop, status: "failed" }, data: { status: "scheduled", error: null, sendAt: new Date() } });
+    return r.count === 1 ? { message: "Campaign is sending again" } : { message: "Only a failed campaign can be tried again", error: true };
+  }
   const r = await db.campaign.updateMany({ where: { id: params.id, shop: session.shop, status: "scheduled" }, data: { status: "cancelled" } });
-  return { cancelled: r.count === 1 };
+  return r.count === 1 ? { message: "Campaign cancelled" } : { message: "This campaign has already started", error: true };
 };
 
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "—");
@@ -44,7 +52,7 @@ export default function CampaignDetail() {
     if (created) toast(c.status === "scheduled" && new Date(c.sendAt).getTime() > Date.now() + 60_000 ? "Campaign scheduled" : "Campaign is sending");
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (fetcher.state === "idle" && fetcher.data) toast(fetcher.data.cancelled ? "Campaign cancelled" : "This campaign has already started", !fetcher.data.cancelled);
+    if (fetcher.state === "idle" && fetcher.data) toast(fetcher.data.message, "error" in fetcher.data);
   }, [fetcher.state, fetcher.data]); // eslint-disable-line react-hooks/exhaustive-deps
   // While sending, refresh the numbers every few seconds.
   useEffect(() => {
@@ -62,7 +70,14 @@ export default function CampaignDetail() {
         <s-button slot="secondary-actions" tone="critical" commandFor="cancel-modal" command="--show">Cancel campaign</s-button>
       )}
 
-      {c.error && <s-banner tone={c.status === "failed" ? "critical" : "warning"}>{c.error}</s-banner>}
+      {c.error && (
+        <s-banner tone={c.status === "failed" ? "critical" : "warning"}>
+          {c.error}
+          {c.status === "failed" && total === 0 && (
+            <s-button slot="secondary-actions" loading={fetcher.state !== "idle"} onClick={() => fetcher.submit({ intent: "retry" }, { method: "post" })}>Try again</s-button>
+          )}
+        </s-banner>
+      )}
 
       <Section>
         <s-stack direction="inline" gap="base" alignItems="center">

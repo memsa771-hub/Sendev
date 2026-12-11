@@ -17,8 +17,27 @@ const auth = (c: Creds) => ({ Authorization: `Bearer ${c.accessToken}`, "Content
 
 const approvedCache = new Map<string, { at: number; names: Set<string> }>();
 
-/** Forget the cached approved list (after Meta reports a status change). */
-export const clearApprovedCache = (wabaId?: string) => (wabaId ? approvedCache.delete(wabaId) : approvedCache.clear());
+const listCache = new Map<string, { at: number; list: MetaTemplate[] }>();
+
+/** Forget the cached template lists (after Meta reports a status change). */
+export const clearApprovedCache = (wabaId?: string) => {
+  if (wabaId) {
+    approvedCache.delete(wabaId);
+    listCache.delete(wabaId);
+  } else {
+    approvedCache.clear();
+    listCache.clear();
+  }
+};
+
+/** The account's templates, cached for a minute (pages that refresh themselves use this). */
+export async function listTemplatesCached(c: Creds): Promise<MetaTemplate[]> {
+  const hit = listCache.get(c.wabaId);
+  if (hit && Date.now() - hit.at < 60_000) return hit.list;
+  const list = await listTemplates(c);
+  listCache.set(c.wabaId, { at: Date.now(), list });
+  return list;
+}
 
 /** Approved template names on this WhatsApp account, cached for 10 minutes. */
 export async function approvedTemplateNames(c: Creds) {

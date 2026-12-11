@@ -10,7 +10,7 @@ import { TEMPLATES } from "../whatsapp/templates";
 import { WINDOW_MS } from "../whatsapp/inbox.server";
 
 export { MESSAGE_STATUSES, MESSAGE_TYPES } from "./logFilters";
-import { MESSAGE_STATUSES } from "./logFilters";
+import { MESSAGE_STATUSES, REPLY_FILTERS } from "./logFilters";
 
 export function messageTypeWhere(t: string | null): Prisma.MessageWhereInput {
   switch (t) {
@@ -26,8 +26,12 @@ export function messageTypeWhere(t: string | null): Prisma.MessageWhereInput {
 }
 
 export function messageStatusWhere(s: string | null): Prisma.MessageWhereInput {
+  if (!s) return {};
   if (s === "replied") return { reply: { not: null } };
-  return s && MESSAGE_STATUSES.some(([k]) => k === s) ? { status: s } : {};
+  if (REPLY_FILTERS[s]) return { reply: { in: REPLY_FILTERS[s] } };
+  // Sent / Delivered / Read: messages still without an answer (answered ones are under Replied and the answer chips).
+  if (s === "sent" || s === "delivered" || s === "read") return { status: s, reply: null };
+  return MESSAGE_STATUSES.some(([k]) => k === s) ? { status: s } : {};
 }
 
 const REPLY_LABEL: Record<string, string> = {

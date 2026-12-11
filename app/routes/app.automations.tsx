@@ -30,6 +30,26 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   ]);
   const templates = list.map((t) => ({ id: t.id, title: t.title, marketing: t.category === "MARKETING", custom: customLabels(t.vars) }));
   // Rules show the template's name, even when it is no longer in the list.
+  // What each rule did in the last 30 days, so a rule that ran but couldn't send says why.
+  const ruleRows = await db.message.groupBy({
+    by: ["type", "status"],
+    where: { shop, type: { in: rules.map((r) => `rule:${r.id}`) }, createdAt: { gte: since } },
+    _count: true,
+  });
+  const lastSkip = await db.message.findMany({
+    where: { shop, type: { in: rules.map((r) => `rule:${r.id}`) }, status: { in: ["cancelled", "failed"] }, createdAt: { gte: since } },
+    orderBy: { createdAt: "desc" },
+    distinct: ["type"],
+    select: { type: true, lastError: true },
+  });
+  const ruleResult = (id: string) => {
+    const mine = ruleRows.filter((x) => x.type === `rule:${id}`);
+    const n = (st: string[]) => mine.filter((x) => st.includes(x.status)).reduce((t, x) => t + x._count, 0);
+    return {
+      sent: n(["sent", "delivered", "read"]), waiting: n(["queued", "processing"]), notSent: n(["cancelled", "failed"]),
+      why: lastSkip.find((x) => x.type === `rule:${id}`)?.lastError?.replace(/^Not sent: /, "") ?? null,
+    };
+  };
   const titles = Object.fromEntries(
     (await db.libraryTemplate.findMany({ where: { id: { in: rules.flatMap((r) => (r.libraryTemplateId ? [r.libraryTemplateId] : [])) } }, select: { id: true, title: true } })).map((t) => [t.id, t.title]),
   );
@@ -39,7 +59,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       confirmEnabled: s.confirmEnabled, codReminders: s.retries > 0, cartStep1: s.cartStep1, cartStep2: s.cartStep2, cartStep3: s.cartStep3, reviewEnabled: s.reviewEnabled,
     },
     built: { retries: s.retries, wait: s.retryWaitHours, cartHours: cartHours(s, cartDefaults), cartDiscounts: s.cartDiscounts, reviewDays: s.reviewDelayDays },
-    rules: rules.map((r) => ({ id: r.id, name: r.name, trigger: r.trigger, field: r.field, op: r.op, value: r.value, action: r.action, template: r.libraryTemplateId ? titles[r.libraryTemplateId] ?? "a removed template" : null, tag: r.tag, delayHours: r.delayHours, active: r.active, lastError: r.lastError })),
+    rules: rules.map((r) => ({ id: r.id, result: ruleResult(r.id), name: r.name, trigger: r.trigger, field: r.field, op: r.op, value: r.value, action: r.action, template: r.libraryTemplateId ? titles[r.libraryTemplateId] ?? "a removed template" : null, tag: r.tag, delayHours: r.delayHours, active: r.active, lastError: r.lastError })),
     // Wait choices come from Ops > Configuration; a rule's current wait is always offered.
     waits: [...new Set([0, ...ruleHours, ...rules.map((r) => r.delayHours)])].sort((a, b) => a - b),
     results: { ruleSent, ruleScheduled, codReminders: codReminders._sum.remindersSent ?? 0, cartsRecovered },
@@ -226,7 +246,10 @@ export default function Automations() {
             <s-table-body>
               {rules.map((r) => (
                 <s-table-row key={r.id}>
-                  <s-table-cell><s-stack gap="small-300"><s-text>{r.name}</s-text>{r.lastError && <s-text tone="critical">{r.lastError}</s-text>}</s-stack></s-table-cell>
+                  <s-table-cell><s-stack gap="small-300"><s-text>{r.name}</s-text>
+                    <s-text color="subdued">{r.result.sent + r.result.waiting + r.result.notSent
+                      ? `Last 30 days: ${r.result.sent} sent${r.result.waiting ? ` · ${r.result.waiting} waiting` : ""}${r.result.notSent ? ` · ${r.result.notSent} not sent${r.result.why ? ` (${r.result.why.charAt(0).toLowerCase()}${r.result.why.slice(1)})` : ""}` : ""}`
+                      : "Hasn't run yet"}</s-text>{r.lastError && <s-text tone="critical">{r.lastError}</s-text>}</s-stack></s-table-cell>
                   <s-table-cell>{`${TRIGGER[r.trigger] ?? r.trigger}${r.field ? ` · ${condition(r)}` : ""}`}</s-table-cell>
                   <s-table-cell>{thenText(r)}</s-table-cell>
                   <s-table-cell>{r.active ? <Badge tone="yes">Active</Badge> : <Badge>Inactive</Badge>}</s-table-cell>

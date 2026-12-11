@@ -1,14 +1,14 @@
 import { useEffect } from "react";
 import { accountIssue } from "../lib/whatsapp/accountHealth.server";
 import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { Link, useFetcher, useLoaderData, useLocation, useNavigate } from "react-router";
+import { Link, useFetcher, useLoaderData, useLocation, useNavigate, useRevalidator } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { GRAPH_VERSION, getConnection } from "../lib/whatsapp/config.server";
 import { getPhoneInfo, type PhoneInfo } from "../lib/whatsapp/cloudApi.server";
 import { formatMoney } from "../lib/core/logic";
-import { listTemplates } from "../lib/whatsapp/metaTemplates";
+import { listTemplatesCached } from "../lib/whatsapp/metaTemplates";
 import { TEMPLATES } from "../lib/whatsapp/templates";
 import { getSettings } from "../lib/core/settings.server";
 import { getShopPlan, getShopTimezone } from "../lib/shopify/shop.server";
@@ -46,7 +46,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   const [phone, meta, confirmations, previous, recovered, log, issue] = await Promise.all([
     conn ? getPhoneInfo(conn) : null,
-    conn ? listTemplates({ ...conn, version: GRAPH_VERSION }).catch(() => null) : null,
+    conn ? listTemplatesCached({ ...conn, version: GRAPH_VERSION }).catch(() => null) : null,
     db.message.findMany({ where: { shop, type: { in: CONFIRM_TYPES }, createdAt: { gte: since } }, select: { type: true, status: true, reply: true } }),
     db.message.findMany({ where: { shop, type: { in: CONFIRM_TYPES }, createdAt: { gte: before, lt: since } }, select: { type: true, status: true, reply: true } }),
     db.checkout.findMany({ where: { shop, status: "recovered", abandonedAt: { gte: since } }, select: { total: true, currency: true } }),
@@ -252,7 +252,19 @@ function CodBar({ b }: { b: { confirm: number; change: number; cancel: number; n
   );
 }
 
+/** New messages, deliveries and customer replies show up without reloading (every 10 s, only while the tab is open). */
+function useAutoRefresh(ms = 10_000) {
+  const { revalidate, state } = useRevalidator();
+  useEffect(() => {
+    const t = setInterval(() => {
+      if (document.visibilityState === "visible" && state === "idle") revalidate();
+    }, ms);
+    return () => clearInterval(t);
+  }, [revalidate, state, ms]);
+}
+
 export default function Dashboard() {
+  useAutoRefresh();
   const t = useT();
   const d = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();

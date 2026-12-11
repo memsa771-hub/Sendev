@@ -44,7 +44,18 @@ export async function sendMessage(conn: Connection, body: object): Promise<strin
 export type PhoneInfo = { display_phone_number?: string; verified_name?: string; quality_rating?: string; messaging_limit_tier?: string; status?: string; name_status?: string };
 
 /** Number, business name and quality rating shown on Home / Connect. */
+const phoneCache = new Map<string, { at: number; info: PhoneInfo }>();
+
+/** The number's name, status and quality from Meta, cached for a minute. */
 export async function getPhoneInfo(conn: Connection): Promise<PhoneInfo | null> {
+  const hit = phoneCache.get(conn.phoneNumberId);
+  if (hit && Date.now() - hit.at < 60_000) return hit.info;
+  const info = await fetchPhoneInfo(conn);
+  if (info) phoneCache.set(conn.phoneNumberId, { at: Date.now(), info });
+  return info;
+}
+
+async function fetchPhoneInfo(conn: Connection): Promise<PhoneInfo | null> {
   try {
     const res = await fetch(
       `https://graph.facebook.com/${GRAPH_VERSION}/${conn.phoneNumberId}?fields=display_phone_number,verified_name,quality_rating,messaging_limit_tier,status,name_status`,

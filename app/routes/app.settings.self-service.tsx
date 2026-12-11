@@ -26,7 +26,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       await publishFlows(session.shop, conn);
       return { saved: false, message: "WhatsApp Flows are live" };
     } catch (e) {
-      return { saved: false, message: `Meta: ${(e as Error).message}` };
+      const raw = (e as Error).message;
+      // Meta refuses Flows until the WhatsApp account passes its checks; the chat menu keeps working meanwhile.
+      const message = /integrity/i.test(raw)
+        ? "WhatsApp doesn't allow Flows on this number yet (Meta's account checks aren't complete). Customers keep using the chat menu, which does the same things. Please try again later."
+        : `WhatsApp couldn't publish the forms: ${raw}`;
+      return { saved: false, message };
     }
   }
   await getSettings(session.shop);

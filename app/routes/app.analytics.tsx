@@ -125,7 +125,7 @@ function StoreReport({ tab, store }: { tab: string; store: Store }) {
     <>
       {source}
       {store.products.radar.length > 0 && (
-        <Card title="Top products compared" sub="Each score runs 0–100, higher is better. Sales is relative to the best seller.">
+        <Card title="Top products compared" sub="Your three best sellers in this period, each scored 0–100">
           <div className="an-grid even" style={{ alignItems: "center" }}>
             <RadarChart label="Top products compared" axes={PRODUCT_AXES.map(([, l]) => l)}
               series={store.products.radar.map((p, j) => ({ name: p.title, color: CATEGORICAL[j], values: PRODUCT_AXES.map(([k]) => p.scores[k]) }))} />
@@ -136,6 +136,12 @@ function StoreReport({ tab, store }: { tab: string; store: Store }) {
               </table>
             </div>
           </div>
+          <ul className="an-notes">
+            <li><b>Sales volume</b>: units sold compared with your best seller (the best seller is 100).</li>
+            <li><b>COD replies</b>: share of this product&apos;s COD orders where the customer answered the WhatsApp check (confirmed, cancelled or asked for an agent).</li>
+            <li><b>COD share</b>: share of this product&apos;s orders paid cash on delivery. Higher means more COD risk, not better or worse.</li>
+            <li><b>Kept (no return)</b>: share of this product&apos;s orders that weren&apos;t returned.</li>
+          </ul>
         </Card>
       )}
       <div className="grid g2e">
@@ -217,6 +223,11 @@ export default function Analytics() {
               <Card title="WhatsApp health" sub="Six scores from 0 to 100, higher is better">
                 <RadarChart label="WhatsApp health compared with the previous period" axes={d.health.map((h) => h.label)}
                   series={[{ name: `Last ${d.days} days`, values: d.health.map((h) => h.value) }, { name: "Previous period", values: d.prevHealth.map((h) => h.value), previous: true }]} />
+                <ul className="an-notes">
+                  <li><b>Delivered</b> and <b>Read</b>: share of messages WhatsApp accepted that reached the phone, and that were opened.</li>
+                  <li><b>COD replies</b>: share of COD orders where the customer answered. <b>COD confirmed</b>: confirmed out of those answered.</li>
+                  <li><b>Carts recovered</b>: abandoned carts bought after a reminder. <b>Offer sign-ups</b>: orders whose customer signed up for WhatsApp offers.</li>
+                </ul>
               </Card>
               <Card title="COD outcomes" sub={`${d.cod.total.toLocaleString()} COD orders · ${d.cod.waiting} still waiting · avg reply ${d.cod.avgResponseMinutes} min`}>
                 <div className="viz" style={{ paddingTop: 8 }}>

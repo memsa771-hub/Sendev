@@ -2,7 +2,7 @@
 // Data comes from loadMessageLog (messageLog.server.ts); resend and export post to the
 // /app/settings/logs action, which reads the same filters from the URL.
 import { useEffect, useState } from "react";
-import { useFetcher, useNavigate, useSearchParams } from "react-router";
+import { useFetcher, useNavigate, useRevalidator, useSearchParams } from "react-router";
 import type { MessageLogData } from "../lib/reports/messageLog.server";
 import { MESSAGE_TYPES } from "../lib/reports/logFilters";
 import { useToast } from "./admin";
@@ -10,10 +10,14 @@ import { Avatar, Badge, Icon, type BadgeTone } from "./mfs";
 
 const RANGES: [string, string][] = [["", "Any date"], ["today", "Today"], ["yesterday", "Yesterday"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["month", "This month"], ["custom", "Custom dates"]];
 // Quick status chips, as in the design's message log.
-const CHIPS: [string, string][] = [["", "All"], ["sent", "Sent"], ["delivered", "Delivered"], ["read", "Read"], ["replied", "Replied"], ["failed", "Failed"], ["queued", "Queued"], ["cancelled", "Cancelled"]];
+const CHIPS: [string, string][] = [
+  ["", "All"], ["sent", "Sent"], ["delivered", "Delivered"], ["read", "Read"], ["replied", "Replied"],
+  ["confirmed", "Confirmed"], ["order_cancelled", "Cancelled"], ["agent", "Talk to agent"],
+  ["failed", "Failed"], ["queued", "Queued"], ["cancelled", "Not sent"],
+];
 const STATUS: Record<string, [BadgeTone, string]> = {
   queued: ["hold", "Queued"], processing: ["hold", "Sending"], sent: ["", "Sent"], delivered: ["brand", "Delivered"],
-  read: ["yes", "Read"], failed: ["no", "Failed"], cancelled: ["", "Cancelled"],
+  read: ["yes", "Read"], failed: ["no", "Failed"], cancelled: ["", "Not sent"],
 };
 const PRIORITY = ["Order confirmation", "Shipping", "Cart", "Campaign"];
 const EMPTY = { range: "", from: "", to: "", order: "", receiver: "", type: "", status: "" };
@@ -93,6 +97,7 @@ export function MessageLog({ data: d, title = "Message log" }: { data: MessageLo
 
   const status = params.get("status") ?? "";
   const first = (d.page - 1) * d.pageSize + 1;
+  const refresh = useRevalidator();
 
   return (
     <section className="card mlog">
@@ -104,9 +109,14 @@ export function MessageLog({ data: d, title = "Message log" }: { data: MessageLo
             <p className="st">Every WhatsApp message the app sent, whether it arrived and was read, and which button the customer tapped.</p>
           </div>
         </div>
+        <div className="row" style={{ gap: 8 }}>
+        <button type="button" className="btn" disabled={refresh.state !== "idle"} onClick={() => refresh.revalidate()}>
+          {refresh.state !== "idle" ? "Refreshing…" : "Refresh"}
+        </button>
         <button type="button" className="btn" disabled={busy} onClick={() => post("export_messages")}>
           {picked.size ? `Export ${picked.size} selected` : `Export ${filtered ? "filtered" : "all"} (CSV)`}
         </button>
+        </div>
       </div>
 
       <div className="mlog-chips" role="tablist" aria-label="Status">
@@ -143,7 +153,7 @@ export function MessageLog({ data: d, title = "Message log" }: { data: MessageLo
               <button type="button" className="btn primary sm" disabled={busy} onClick={() => post("resend")}>{`Yes, resend ${picked.size}`}</button>
               <button type="button" className="btn ghost sm" onClick={() => setConfirmResend(false)}>Cancel</button>
             </>
-          ) : <button type="button" className="btn sm" onClick={() => setConfirmResend(true)}>Resend</button>}
+          ) : <button type="button" className="btn dark sm" onClick={() => setConfirmResend(true)}>Resend</button>}
           <button type="button" className="link" onClick={() => setPicked(new Set())}>Clear selection</button>
         </div>
       )}
@@ -177,7 +187,7 @@ export function MessageLog({ data: d, title = "Message log" }: { data: MessageLo
                   </span>
                 </button>
                 <span className="wa-act">
-                  {m.canResend && <button type="button" className="btn ghost sm" disabled={busy} onClick={() => post("resend", [m.id])}>Resend</button>}
+                  {m.canResend && <button type="button" className="btn dark sm" disabled={busy} onClick={() => post("resend", [m.id])}>Resend</button>}
                 </span>
               </div>
               {isOpen && (
