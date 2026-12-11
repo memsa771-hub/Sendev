@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.0.2] — 2026-12-11
+
+Fixes from the second QA report (Smart WA Automation report).
+
+### Fixed
+- **Campaigns failed with "Field 'nodes' doesn't exist".** Segment members are now read the way Shopify returns them. A campaign that failed without sending anything can be tried again from its page.
+- **Message log filters.** Read, Sent and Delivered show messages the customer hasn't answered yet. New chips: Confirmed, Cancelled (customer cancelled or order auto-cancelled) and Talk to agent. Messages the app didn't send are now under "Not sent".
+- **Dashboard updates by itself.** It refreshes every 10 seconds while open, and the message log has a Refresh button. Meta phone and template lookups are cached for a minute.
+- **Resend buttons** are dark with white text.
+
+### Improved
+- **Orders & COD → Extra protection** explains how the WhatsApp code works (the customer replies with the code in the same chat; nothing at checkout) and says why codes aren't sent yet (plan, or WhatsApp hasn't approved the code message).
+- **Automations** shows each rule's result for the last 30 days and why messages weren't sent (for example, the customer hasn't signed up for offers).
+- **Analytics** explains every score under the product comparison and WhatsApp health charts.
+- **WhatsApp Flows**: Meta's "integrity requirements" error is shown in plain words; the chat menu keeps working.
+
 ## [1.0.1] — 2026-12-07
 
 Fixes from the QA findings report of 6 December 2026.
