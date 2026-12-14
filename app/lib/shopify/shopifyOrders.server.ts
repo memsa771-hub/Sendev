@@ -211,19 +211,7 @@ export async function segmentMembersPage(shop: string, segmentId: string, after:
   return c ? { totalCount: c.totalCount, nodes: c.edges.map((e) => e.node), pageInfo: c.pageInfo } : null;
 }
 
-// ---- COD risk and payment ----
-
-/** Shopify's own fraud recommendation. CANCEL or INVESTIGATE counts as high risk. */
-export async function isHighRisk(shop: string, id: string) {
-  const d = await gql<{ order: { risk: { recommendation: string } | null } | null }>(
-    shop,
-    `#graphql
-    query OrderRisk($id: ID!) { order(id: $id) { risk { recommendation } } }`,
-    { id },
-  );
-  const r = d?.order?.risk?.recommendation;
-  return r === "CANCEL" || r === "INVESTIGATE";
-}
+// ---- COD payment ----
 
 /** Shopify's hosted payment page for an unpaid order, if it has one. */
 export async function paymentLink(shop: string, id: string) {

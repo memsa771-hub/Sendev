@@ -4,7 +4,7 @@
 
 export type TemplateDef = {
   name: string;
-  category: "UTILITY" | "MARKETING" | "AUTHENTICATION";
+  category: "UTILITY" | "MARKETING";
   language: string;
   body: string;
   example: string[];
@@ -89,13 +89,6 @@ export const TEMPLATES = {
       "Complete your order here: {{8}}\n\nReply STOP to stop these messages.",
     example: ["Ali", "MFS Store", "PKR 2,500.00", "1 x Blue Shirt", "WA7K2M9Q", "10", "48", "https://mfs-store.myshopify.com/checkouts/abc"],
   },
-  cod_otp: {
-    name: "cod_otp",
-    category: "AUTHENTICATION",
-    language: "en",
-    body: "{{1}} is your verification code.",
-    example: ["482913"],
-  },
   review_request: {
     name: "review_request",
     category: "UTILITY",
@@ -129,7 +122,6 @@ export const TEMPLATE_PURPOSE: Record<TemplateKey, string> = {
   order_shipped: "When the order is fulfilled",
   cart_reminder: "Cart recovery step 1",
   cart_reminder_discount: "Cart recovery steps 2 and 3",
-  cod_otp: "High-risk COD orders: verification code",
   order_confirmation_professional: "Confirmation, Professional style",
   order_confirmation_concise: "Confirmation, Concise style",
   cod_order_verification_professional: "COD check, Professional style",

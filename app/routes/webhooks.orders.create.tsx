@@ -60,10 +60,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     return new Response();
   }
 
-  // High-risk COD: Shopify needs a few seconds to finish its fraud check, so the message waits 20 seconds
-  // and decides between the code and the buttons just before sending. Stored on the row, so restarts are safe.
-  const riskCheck = cod && settings.codOtpHighRisk && (await hasFeature(shop, "otp"));
-
   await enqueue({
     shop,
     orderId: order.orderId,
@@ -74,7 +70,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     params,
     template,
     vip,
-    riskCheck,
     city: order.city,
     ...(cod
       ? { buttons: (id: string) => [buttonPayload("confirm", id), buttonPayload("cancel", id), buttonPayload("change", id)] }

@@ -16,7 +16,11 @@ export async function getPlanCatalog(): Promise<Catalog> {
   const row = await db.platformConfig.findUnique({ where: { key: "plan_catalog" } });
   let saved: Partial<Record<PlanName, Partial<PlanSpec>>> = {};
   try { saved = row ? JSON.parse(row.value) : {}; } catch { /* bad JSON: use defaults */ }
-  const catalog = Object.fromEntries(PLANS.map((p) => [p, { ...DEFAULT_CATALOG[p], ...(saved[p] ?? {}) }])) as Catalog;
+  const catalog = Object.fromEntries(PLANS.map((p) => {
+    const spec = { ...DEFAULT_CATALOG[p], ...(saved[p] ?? {}) };
+    // A saved catalog can list a feature that was later removed from the app.
+    return [p, { ...spec, features: spec.features.filter((f) => FEATURES.includes(f)) }];
+  })) as Catalog;
   cache = { at: Date.now(), catalog };
   return catalog;
 }

@@ -36,7 +36,6 @@ Sendev is an embedded Shopify app that confirms orders on WhatsApp, verifies cas
 |---|---|
 | Order confirmation | Every new order gets a WhatsApp confirmation within seconds. |
 | COD verification | COD orders get **Confirm order / Cancel order / Talk to agent** buttons. The reply tags the order in Shopify (`Confirmed`, `Cancelled`, `Agent needed`) and can cancel it automatically. Reminders and auto-cancel when the customer doesn't reply. |
-| Risk-based OTP | Optional verification code for high-risk COD orders. |
 | Shipping updates | A message when the order is fulfilled. |
 | Cart recovery | Up to three reminders, optional single-use discount codes, only to customers who opted in. |
 | Campaigns | Send an approved template to a Shopify customer segment, now or scheduled. |

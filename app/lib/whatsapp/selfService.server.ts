@@ -6,7 +6,7 @@ import { getConnection } from "./config.server";
 import { sendList, sendMessage } from "./cloudApi.server";
 import { flowMessage } from "./flows.server";
 import { recordInbound, sendChat } from "./inbox.server";
-import { OPT_OUT, otpCode, otpExpired, parseSelfServiceId } from "../core/logic";
+import { OPT_OUT, parseSelfServiceId } from "../core/logic";
 import { hasFeature } from "../billing/plans.server";
 import { getSettings } from "../core/settings.server";
 import {
@@ -14,7 +14,6 @@ import {
   reorderLink,
   requestReturn,
   returnableItems,
-  tagOrder,
   unsubscribeWhatsApp,
   updateShippingAddress,
   addAddressRequest,
@@ -85,28 +84,6 @@ export async function handleCustomerMessage(m: Inbound, phoneNumberId?: string) 
     await db.checkout.updateMany({ where: { shop, phone: m.from, status: "open" }, data: { status: "skipped" } });
     await reply("You're unsubscribed. You won't get offers or cart reminders from us here. Order updates still arrive as usual.");
     return;
-  }
-
-  // Verification code for a high-risk COD order.
-  if (m.type === "text" && /^\d{6}$/.test(text)) {
-    const pending = await db.message.findFirst({
-      where: { shop, toPhone: m.from, type: "cod_order_verification", templateName: "cod_otp", reply: null, params: JSON.stringify([text]) },
-    });
-    if (pending && otpExpired(pending.sentAt, new Date())) {
-      // Send a fresh code on the same message; the old one stops matching.
-      await db.message.update({
-        where: { id: pending.id },
-        data: { params: JSON.stringify([otpCode()]), status: "queued", wamid: null, availableAt: new Date() },
-      });
-      await reply("That code has expired. We're sending you a new one now.");
-      return;
-    }
-    if (pending) {
-      await db.message.update({ where: { id: pending.id }, data: { reply: "confirm", repliedAt: new Date() } });
-      if (pending.orderId) await tagOrder(shop, pending.orderId, ["Confirmed"]);
-      await reply(`Thank you! Your order ${pending.orderName} is verified and confirmed.`);
-      return;
-    }
   }
 
   const last = await db.message.findFirst({

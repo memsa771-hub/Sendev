@@ -49,7 +49,7 @@ Billing: Shopify one-time app charges through the Billing API. Each plan lasts a
 |---|---|---|---|---|
 | Free | Free | 7 days | 50 | Order confirmation, COD verification, message log, AI Command (about 10 questions) |
 | Basic | $5 one-time | 30 days | 1,500 | + cart recovery, automation rules |
-| Standard | $10 one-time | 30 days | 5,000 | + self-service, OTP for risky COD orders, campaigns, audit export, 5 inbox seats |
+| Standard | $10 one-time | 30 days | 5,000 | + self-service, campaigns, audit export, 5 inbox seats |
 | Business | $25 one-time | 90 days | Unlimited | + advanced analytics, weekly AI digest, unlimited seats |
 
 ## 4. Screenshots (1600 × 900, 3–6 images, no browser frame or personal data)

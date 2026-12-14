@@ -115,7 +115,7 @@ function safeParams(raw: string) {
 
 function typeLabel(m: Row, campaigns: { id: string; name: string }[], rules: { id: string; name: string }[]) {
   if (m.type === "order_confirmation") return "Order confirmation";
-  if (m.type === "cod_order_verification") return m.templateName === "cod_otp" ? "COD verification code" : "COD verification";
+  if (m.type === "cod_order_verification") return "COD verification";
   if (m.type === "order_shipped") return "Shipped";
   if (m.type === "order_out_for_delivery") return "Out for delivery (old)";
   if (m.type === "order_delivered") return "Delivered (old)";

@@ -1,7 +1,7 @@
 // The client's pricing (pricing_updated.html). One-time charges that last a set time.
 // No server imports, so pages can show it too.
 export type PlanName = "Free" | "Basic" | "Standard" | "Business";
-export type Feature = "cart" | "automations" | "selfservice" | "otp" | "campaigns" | "audit" | "analytics" | "ai";
+export type Feature = "cart" | "automations" | "selfservice" | "campaigns" | "audit" | "analytics" | "ai";
 
 export const PLANS: PlanName[] = ["Free", "Basic", "Standard", "Business"];
 
@@ -22,15 +22,14 @@ export const aiQuestions = (tokens: number) => Math.floor(tokens / AI_TOKENS_PER
 export const PLAN_FEATURES: Record<PlanName, Feature[]> = {
   Free: [],
   Basic: ["cart", "automations"],
-  Standard: ["cart", "automations", "selfservice", "otp", "campaigns", "audit"],
-  Business: ["cart", "automations", "selfservice", "otp", "campaigns", "audit", "analytics", "ai"],
+  Standard: ["cart", "automations", "selfservice", "campaigns", "audit"],
+  Business: ["cart", "automations", "selfservice", "campaigns", "audit", "analytics", "ai"],
 };
 
 export const FEATURE_LABEL: Record<Feature, string> = {
   cart: "Abandoned cart recovery",
   automations: "Automation rules (COD reminders, VIP tagging, custom rules)",
   selfservice: "WhatsApp Flows (returns, address correction)",
-  otp: "Risk-based OTP verification",
   campaigns: "Broadcast campaigns",
   audit: "Compliance audit export",
   analytics: "Advanced Analytics (product and city, radar comparison)",

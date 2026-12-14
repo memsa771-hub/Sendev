@@ -70,7 +70,6 @@ model ShopSettings {
   // Self-service menu sent when a customer messages the store
   ssReturns        Boolean @default(true)
   ssAddress        Boolean @default(false)
-  codOtpHighRisk   Boolean @default(false) // risky COD orders must enter a WhatsApp code
   payLinkOffer     Boolean @default(false) // offer a pay-now link after COD confirmation
   reviewEnabled    Boolean @default(true)
   reviewDelayDays  Int     @default(5) // days after the shipped message
@@ -145,7 +144,6 @@ model Message {
   pricingCategory String? // marketing | utility | authentication | service
   pricingType  String?   // regular | free_customer_service | free_entry_point
   campaignId   String?
-  riskCheck    Boolean   @default(false) // decide OTP vs buttons just before sending
   city         String?
 
   @@unique([shop, orderId, type])

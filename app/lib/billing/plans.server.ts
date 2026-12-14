@@ -2,7 +2,7 @@
 // The database is the source of truth and is always checked on the server.
 // Plan details come from the Ops-editable catalog (pricing.server.ts); per-shop Ops overrides apply on top.
 import db from "../../db.server";
-import { PLANS, usd, type Feature, type PlanName } from "./plans";
+import { FEATURES, PLANS, usd, type Feature, type PlanName } from "./plans";
 import { billingEvent, getPlanCatalog, type Catalog } from "./pricing.server";
 
 /** Where the current plan comes from. */
@@ -61,7 +61,7 @@ export async function planStatus(shop: string, catalog?: Catalog): Promise<PlanS
   const used = await db.message.count({ where: { shop, createdAt: { gte: start }, status: { in: ["sent", "delivered", "read", "queued", "processing"] } } });
   const bonus = s?.bonusPeriodStart && s.bonusPeriodStart.getTime() === start.getTime() ? s.bonusMessages : 0;
   const base = s?.msgLimitOverride === -1 ? null : s?.msgLimitOverride ?? info.messages;
-  const grants = (JSON.parse(s?.featureGrants ?? "[]") as Feature[]).filter((f) => !info.features.includes(f));
+  const grants = (JSON.parse(s?.featureGrants ?? "[]") as Feature[]).filter((f) => FEATURES.includes(f) && !info.features.includes(f));
   return {
     plan,
     active: !endsAt || endsAt.getTime() > now,

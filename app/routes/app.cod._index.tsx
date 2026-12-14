@@ -7,9 +7,6 @@ import { getSettings, updateSettings } from "../lib/core/settings.server";
 import { TEMPLATES } from "../lib/whatsapp/templates";
 import { getShopName } from "../lib/shopify/shop.server";
 import { getCatalog } from "../lib/core/platform.server";
-import { GRAPH_VERSION, getConnection } from "../lib/whatsapp/config.server";
-import { approvedTemplateNames } from "../lib/whatsapp/metaTemplates";
-import { hasFeature, requiredPlan } from "../lib/billing/plans.server";
 import { Bubble, FormSaveBar, Phone, PhoneNote, checked, fill, useDraft, useToast, val, useT } from "../components/admin";
 import { ORDER_TABS, PageHead, RadioGroup, Section, StatList, Toggle } from "../components/mfs";
 
@@ -17,8 +14,7 @@ const STEP_COD = 2;
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
-  const conn = await getConnection(session.shop);
-  const [s, storeName, week, retryCatalog, waitCatalog, otpPlan, otpPlanName, approved] = await Promise.all([
+  const [s, storeName, week, retryCatalog, waitCatalog] = await Promise.all([
     getSettings(session.shop),
     getShopName(session.shop, admin),
     db.message.groupBy({
@@ -28,23 +24,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     }),
     getCatalog("catalog_retries"),
     getCatalog("catalog_wait"),
-    hasFeature(session.shop, "otp"),
-    requiredPlan("otp"),
-    conn ? approvedTemplateNames({ ...conn, version: GRAPH_VERSION }).catch(() => null) : null,
   ]);
-  // Why a verification code may not go out yet: the plan, or WhatsApp hasn't approved the code message.
-  const otp = !otpPlan ? { ready: false, why: `Verification codes are on the ${otpPlanName} plan.` }
-    : approved && !approved.has(TEMPLATES.cod_otp.name)
-      ? { ready: false, why: "WhatsApp hasn't approved the verification-code message for this number yet. Until it does, risky orders get the normal Confirm / Cancel / Talk to agent buttons. Our team is handling it." }
-      : { ready: true, why: "" };
   const count = (r: string | null) => week.find((w) => w.reply === r)?._count ?? 0;
   return {
-    s: { confirmEnabled: s.confirmEnabled, codVerify: s.codVerify, cancelOnNo: s.cancelOnNo, cancelAfterHours: String(s.cancelAfterHours), codOtpHighRisk: s.codOtpHighRisk, payLinkOffer: s.payLinkOffer, retries: String(s.retries), retryWaitHours: String(s.retryWaitHours) },
+    s: { confirmEnabled: s.confirmEnabled, codVerify: s.codVerify, cancelOnNo: s.cancelOnNo, cancelAfterHours: String(s.cancelAfterHours), payLinkOffer: s.payLinkOffer, retries: String(s.retries), retryWaitHours: String(s.retryWaitHours) },
     // A shop keeps its current value even if the platform later removes that option.
     retryOptions: [...new Set([...retryCatalog, s.retries])].sort((a, b) => a - b),
     waitOptions: [...new Set([...waitCatalog, s.retryWaitHours])].sort((a, b) => a - b),
     storeName,
-    otp,
     week: [
       ["Confirmed by customer", count("confirm")],
       ["Cancelled by customer", count("cancel")],
@@ -67,7 +54,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       confirmEnabled: Boolean(b.confirmEnabled),
       codVerify: Boolean(b.codVerify),
       cancelOnNo: Boolean(b.cancelOnNo),
-      codOtpHighRisk: Boolean(b.codOtpHighRisk),
       payLinkOffer: Boolean(b.payLinkOffer),
       cancelAfterHours: [0, 12, 24, 48].includes(Number(b.cancelAfterHours)) ? Number(b.cancelAfterHours) : 24,
       retries: [...retryCatalog, s.retries].includes(retries) ? retries : s.retries,
@@ -79,7 +65,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
 
 export default function Cod() {
   const tr = useT();
-  const { s: initial, storeName, week, retryOptions, waitOptions, otp } = useLoaderData<typeof loader>();
+  const { s: initial, storeName, week, retryOptions, waitOptions } = useLoaderData<typeof loader>();
   const { draft: s, set, dirty, discard } = useDraft(initial);
   const fetcher = useFetcher<typeof action>();
   const toast = useToast();
@@ -140,12 +126,8 @@ export default function Cod() {
         </s-stack>
       </Section>
 
-      <Section heading="Extra protection" sub="For risky COD orders">
+      <Section heading="Pay online" sub="For COD orders">
         <s-stack gap="base">
-          <Toggle label="Ask high-risk COD orders for a WhatsApp code" checked={s.codOtpHighRisk} disabled={codOff}
-            details="Only for orders Shopify's fraud analysis marks as high risk. Instead of buttons, the customer gets a 6-digit code on WhatsApp and confirms by sending that code back in the same chat. Nothing changes at checkout."
-            onChange={(e) => set({ codOtpHighRisk: checked(e) })} />
-          {s.codOtpHighRisk && !otp.ready && <s-banner tone="warning">{otp.why}</s-banner>}
           <Toggle label="Offer a pay-now link after a customer confirms" checked={s.payLinkOffer} disabled={codOff}
             details="Lets COD customers pay online on Shopify's payment page."
             onChange={(e) => set({ payLinkOffer: checked(e) })} />

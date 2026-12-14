@@ -274,7 +274,7 @@ export default function OpsTemplates() {
             <tbody>{appRows.map((t) => (
               <tr key={t.key}>
                 <td><b>{t.purpose}</b><div className="small faint mono">{t.name} · {t.language}</div>
-                  <div className="row" style={{ gap: 6, marginTop: 4 }}><Badge k={t.category === "MARKETING" ? "brand" : ""}>{t.category === "MARKETING" ? "Offer" : t.category === "AUTHENTICATION" ? "Code" : "Update"}</Badge></div></td>
+                  <div className="row" style={{ gap: 6, marginTop: 4 }}><Badge k={t.category === "MARKETING" ? "brand" : ""}>{t.category === "MARKETING" ? "Offer" : "Update"}</Badge></div></td>
                 <td className="small" dir="auto" style={{ maxWidth: 420, whiteSpace: "pre-line" }}>{t.body}
                   {t.buttons.length > 0 && <div className="faint" style={{ marginTop: 4 }}>Buttons: {t.buttons.join(" · ")}</div>}</td>
                 <td>{accounts.map((a) => {

@@ -19,7 +19,6 @@ const GROUPS: { title: string; fields: Field[] }[] = [
       { key: "cancelAfterHours", label: "Auto-cancel after no reply (hours, 0 = never)", kind: "int", min: 0, max: 720 },
       { key: "retries", label: "COD reminders", kind: "int", min: 0, max: 10 },
       { key: "retryWaitHours", label: "Hours between reminders", kind: "int", min: 1, max: 168 },
-      { key: "codOtpHighRisk", label: "Verification code for high-risk COD orders", kind: "bool" },
       { key: "payLinkOffer", label: "Offer a pay-now link after COD confirmation", kind: "bool" },
     ],
   },

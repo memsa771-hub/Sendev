@@ -42,7 +42,7 @@ Keep an eye on the shared number's **quality rating** (Shops & health). Campaign
 Meta must approve every template before it can be used for the first message to a customer. Merchants cannot create or edit templates; the Sendev team manages them in **Templates**.
 
 ### App messages
-The app's own messages (order confirmation, COD verification in three styles, OTP, shipping update, cart reminders, review request, follow-up, weekly digest) are defined in `app/lib/whatsapp/templates.ts`. **Send missing to Meta** submits any that an account doesn't have yet; the table shows each template's status per account.
+The app's own messages (order confirmation, COD verification in three styles, shipping update, cart reminders, review request, follow-up, weekly digest) are defined in `app/lib/whatsapp/templates.ts`. **Send missing to Meta** submits any that an account doesn't have yet; the table shows each template's status per account.
 
 ### Template library
 Templates for **Campaigns** and **Automations**:
@@ -67,7 +67,7 @@ Plans are Shopify one-time charges that last a set number of days. Each plan def
 | Messages | WhatsApp messages per plan period (empty = unlimited) |
 | Inbox seats | Team members who can reply in the inbox |
 | AI tokens / month | AI Command allowance on the platform's key, renewing on the 1st of each month (empty = unlimited, about 15,000 tokens per question) |
-| Features | Cart recovery, automations, self-service, OTP, campaigns, audit export, advanced analytics, weekly AI digest |
+| Features | Cart recovery, automations, self-service, campaigns, audit export, advanced analytics, weekly AI digest |
 
 Change them in **Plans & pricing**. For a single store, use the store's **Plan & billing** tab (plan override, message limit, seats, extra features, discount, AI allowance).
 

@@ -95,7 +95,6 @@ export async function codOutcomes(shop: string, days: number, offsetDays = 0) {
     changeRequested: count("change"),
     noReplyRtoRisk: count("no_reply"),
     waiting: count(null),
-    otpVerificationsSent: rows.filter((m) => m.templateName === "cod_otp").length,
     decided,
     confirmRate: pct(count("confirm"), decided),
     rtoRiskRate: pct(count("no_reply") + count("cancel"), decided),

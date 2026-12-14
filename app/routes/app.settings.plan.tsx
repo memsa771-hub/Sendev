@@ -18,7 +18,6 @@ const FEATURE_DETAIL: Record<Feature, string> = {
   cart: "Up to 3 WhatsApp reminders with discount codes",
   automations: "Reminders to COD customers who don't reply, VIP tags, your own rules",
   selfservice: "Returns and address changes inside WhatsApp",
-  otp: "Risky COD orders confirm with a 6-digit code",
   campaigns: "Send to Shopify customer segments who signed up for offers",
   audit: "Proof of WhatsApp marketing consent",
   analytics: "WhatsApp, COD, sales, customers and products",

@@ -7,12 +7,11 @@
 import { HOLD_MS, accountIssue, holdUntil, isAccountError, recordAccountIssue } from "./accountHealth.server";
 import { randomUUID } from "node:crypto";
 import db from "../../db.server";
-import { GRAPH_VERSION, getConnection } from "./config.server";
-import { approvedTemplateNames } from "./metaTemplates";
+import { getConnection } from "./config.server";
 import { sendMessage, WhatsAppError } from "./cloudApi.server";
-import { buildOtpMessage, buildTemplateMessage, followUpAction, otpCode } from "../core/logic";
+import { buildTemplateMessage, followUpAction } from "../core/logic";
 import { getSettings } from "../core/settings.server";
-import { cancelOrder, isHighRisk, tagOrder } from "../shopify/shopifyOrders.server";
+import { cancelOrder, tagOrder } from "../shopify/shopifyOrders.server";
 import { type TemplateKey } from "./templates";
 import { resolveTemplate } from "./appTemplates.server";
 import { getConfig, logJob, runRetention, tracked } from "../core/platform.server";
@@ -41,8 +40,6 @@ export type EnqueueInput = {
   customerName: string;
   params: string[];
   vip?: boolean;
-  /** Check Shopify's fraud result just before sending (COD with OTP on). */
-  riskCheck?: boolean;
   /** Wait this long before sending. */
   delayMs?: number;
   city?: string | null;
@@ -73,7 +70,7 @@ export async function enqueue(input: EnqueueInput) {
     return null;
   }
   // Delivery mode: High moves urgent sends to the front; Cost-saving holds non-urgent ones.
-  const urgent = input.vip || input.template === "cod_otp";
+  const urgent = input.vip;
   const priority = settings.deliveryPriority === "high" && urgent ? PRIORITY.confirmation : input.priority;
   const hold = settings.deliveryPriority === "cost" && input.priority >= PRIORITY.cart && !(await windowOpen(input.shop, input.toPhone));
   const t = await resolveTemplate(input.shop, input.template);
@@ -96,8 +93,7 @@ export async function enqueue(input: EnqueueInput) {
         orderName: input.orderName,
         type,
         priority,
-        availableAt: new Date(Date.now() + (hold ? 6 * 3_600_000 : input.riskCheck ? 20_000 : input.delayMs ?? 0)),
-        riskCheck: Boolean(input.riskCheck),
+        availableAt: new Date(Date.now() + (hold ? 6 * 3_600_000 : input.delayMs ?? 0)),
         dependsOnId: input.dependsOnId ?? null,
         toPhone: input.toPhone,
         customerName: input.customerName,
@@ -121,26 +117,12 @@ async function sendOne(id: string) {
     data: { status: "processing", attempts: { increment: 1 } },
   });
   if (claimed.count !== 1) return;
-  let msg = await db.message.findUniqueOrThrow({ where: { id } });
+  const msg = await db.message.findUniqueOrThrow({ where: { id } });
 
   // A delayed marketing message from an automation rule: the customer may have replied STOP since it was queued.
   if (msg.type.startsWith("rule:") && msg.pricingCategory === "marketing" && !msg.sentAt && !(await canMarket(msg.shop, msg.toPhone))) {
     await db.message.update({ where: { id }, data: { status: "cancelled", lastError: "Not sent: the customer opted out of WhatsApp marketing" } });
     return;
-  }
-
-  // Risky COD order: switch to a verification code instead of buttons.
-  if (msg.riskCheck && msg.orderId) {
-    // Verification-code templates need a business-verified Meta account. Without an approved one,
-    // the customer gets the normal Confirm / Cancel buttons instead of nothing.
-    const conn0 = await getConnection(msg.shop);
-    const otpReady = conn0 ? (await approvedTemplateNames({ ...conn0, version: GRAPH_VERSION }).catch(() => new Set<string>())).has("cod_otp") : false;
-    const risky = otpReady && (await isHighRisk(msg.shop, msg.orderId).catch(() => false));
-    msg = await db.message.update({
-      where: { id },
-      data: risky ? { riskCheck: false, templateName: "cod_otp", language: "en", params: JSON.stringify([otpCode()]), buttonPayloads: null } : { riskCheck: false },
-    });
-    if (risky && msg.orderId) await tagOrder(msg.shop, msg.orderId, ["High risk"]).catch(() => {});
   }
 
   const conn = await getConnection(msg.shop);
@@ -153,9 +135,7 @@ async function sendOne(id: string) {
   try {
     if (!conn) throw new WhatsAppError("WhatsApp is not connected for this shop", 400);
     const params = JSON.parse(msg.params) as string[];
-    const body = msg.templateName === "cod_otp"
-      ? buildOtpMessage(msg.toPhone, msg.templateName, msg.language, params[0])
-      : buildTemplateMessage(msg.toPhone, msg.templateName, msg.language, params, msg.buttonPayloads ? JSON.parse(msg.buttonPayloads) : []);
+    const body = buildTemplateMessage(msg.toPhone, msg.templateName, msg.language, params, msg.buttonPayloads ? JSON.parse(msg.buttonPayloads) : []);
     const wamid = await sendMessage(conn, body);
     await db.message.update({
       where: { id },

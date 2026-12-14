@@ -67,7 +67,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
 
   // --- What needs the merchant ---
-  const appTemplates = [...new Set(Object.values(TEMPLATES).filter((t) => t.category !== "AUTHENTICATION").map((t) => t.name))];
+  const appTemplates = [...new Set(Object.values(TEMPLATES).map((t) => t.name))];
   const templateState = (name: string) => meta?.find((t) => t.name === name)?.status ?? "MISSING";
   const rejected = meta ? appTemplates.filter((n) => ["REJECTED", "PAUSED", "DISABLED"].includes(templateState(n))) : [];
   // --- One banner, only for something serious (Shopify: one banner at a time) ---

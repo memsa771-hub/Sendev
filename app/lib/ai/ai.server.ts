@@ -60,7 +60,7 @@ It confirms orders on WhatsApp through Meta's official Cloud API, verifies cash-
 
 PAGES (left menu inside Shopify admin: Dashboard, Orders & COD with a Cart recovery tab, Campaigns, Automations, Analytics, Inbox, AI Command, Settings):
 - Dashboard: setup checklist, WhatsApp number, quality, daily limit and plan usage, 7/30/90-day numbers (orders confirmed, COD confirmation rate, unwanted orders stopped, cart revenue recovered), and the message log: every automatic WhatsApp message the app sent with customer, order, type, text, delivery ticks, the button the customer tapped, quick status filters, search by date, order, customer and type, Resend and CSV export.
-- Orders & COD: turn confirmations on or off; COD mode (Confirm / Cancel / Talk to agent buttons, or confirmation only); cancel the Shopify order when the customer taps Cancel; auto-cancel after no reply (hours); verification code for high-risk COD orders; pay-now link; live phone preview.
+- Orders & COD: turn confirmations on or off; COD mode (Confirm / Cancel / Talk to agent buttons, or confirmation only); cancel the Shopify order when the customer taps Cancel; auto-cancel after no reply (hours); pay-now link; live phone preview.
 - Orders & COD → Cart recovery tab: up to three reminders; the merchant turns each on or off and picks when it goes out (defaults 1, 24 and 48 hours after the cart was abandoned); discount codes on reminders 2 and 3 are optional and off by default (single-use, one per customer, percent set by the merchant); only to customers who opted in at checkout; stops when they buy or reply STOP.
 - Campaigns: send a ready-made template (from the list the Sendev team provides) to a Shopify customer segment, now or later (date picker, 12-hour time, store time zone). Only customers whose WhatsApp marketing consent is Subscribed receive it.
 - Inbox: conversations that need a person (Change requests, unhappy reviews, questions). Assign to me, reply inside WhatsApp's 24-hour window, or reopen with a follow-up template.
@@ -131,7 +131,7 @@ async function shopSetup(shop: string) {
     plan: { name: p.plan, active: p.active, endsAt: p.endsAt?.toISOString() ?? "no end date", messagesUsed: p.used, messagesAllowed: p.limit ?? "unlimited", developmentStore: p.devStore },
     whatsapp: { connected: Boolean(conn), usingOwnNumber: own > 0 },
     paused: { suspendedByPlatform: s.suspended },
-    orders: { confirmations: s.confirmEnabled, codButtons: s.codVerify, cancelOnNo: s.cancelOnNo, autoCancelAfterHours: s.cancelAfterHours || "never", codReminders: s.retries, hoursBetweenReminders: s.retryWaitHours, highRiskCode: s.codOtpHighRisk, payNowLink: s.payLinkOffer },
+    orders: { confirmations: s.confirmEnabled, codButtons: s.codVerify, cancelOnNo: s.cancelOnNo, autoCancelAfterHours: s.cancelAfterHours || "never", codReminders: s.retries, hoursBetweenReminders: s.retryWaitHours, payNowLink: s.payLinkOffer },
     cart: { reminder1: s.cartStep1, reminder2: s.cartStep2, reminder3: s.cartStep3, hoursAfterAbandonment: cartHours(s, await getCatalog("catalog_cart_hours")), discountCodes: s.cartDiscounts ? { reminder2: `${s.cartDiscount2}%`, reminder3: `${s.cartDiscount3}%` } : "off" },
     reviews: { reviewRequests: s.reviewEnabled, daysAfterShipping: s.reviewDelayDays, productSuggestions: s.crossSell },
     selfService: { returns: s.ssReturns, changeAddress: s.ssAddress, orderAgain: s.ssReorder },

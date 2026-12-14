@@ -1,6 +1,5 @@
 // Template management on Meta (no DB imports, so the CLI script can use it too).
 import { TEMPLATES } from "./templates.ts";
-import { OTP_TTL_MINUTES } from "../core/logic.ts";
 
 export type MetaTemplate = {
   name: string;
@@ -61,14 +60,7 @@ export type NewTemplate = { name: string; category: string; language: string; bo
 
 /** Creates one template on Meta. Returns Meta's status (PENDING/APPROVED/REJECTED) or throws with Meta's reason. */
 export async function createTemplate(c: Creds, t: NewTemplate): Promise<string> {
-  const components: object[] =
-    t.category === "AUTHENTICATION"
-      ? [
-          { type: "BODY", add_security_recommendation: true },
-          { type: "FOOTER", code_expiration_minutes: OTP_TTL_MINUTES },
-          { type: "BUTTONS", buttons: [{ type: "OTP", otp_type: "COPY_CODE", text: "Copy code" }] },
-        ]
-      : [{ type: "BODY", text: t.body, ...(t.example.length ? { example: { body_text: [t.example] } } : {}) }];
+  const components: object[] = [{ type: "BODY", text: t.body, ...(t.example.length ? { example: { body_text: [t.example] } } : {}) }];
   if (t.footer?.trim()) components.push({ type: "FOOTER", text: t.footer.trim() });
   if (t.quickReplies?.length) {
     components.push({ type: "BUTTONS", buttons: t.quickReplies.map((text) => ({ type: "QUICK_REPLY", text })) });

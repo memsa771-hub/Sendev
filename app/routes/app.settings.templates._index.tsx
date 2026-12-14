@@ -15,7 +15,7 @@ import { Badge, Empty, Kpi, Kpis, Mfs, PageHead, Section } from "../components/m
 import { useToast, val, useT } from "../components/admin";
 
 // The messages the app sends by itself (style variants are picked by "Message style").
-const APP_MESSAGES: TemplateKey[] = ["order_confirmation", "cod_order_verification", "cod_otp", "order_shipped", "cart_reminder", "cart_reminder_discount", "review_request", "follow_up"];
+const APP_MESSAGES: TemplateKey[] = ["order_confirmation", "cod_order_verification", "order_shipped", "cart_reminder", "cart_reminder_discount", "review_request", "follow_up"];
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);

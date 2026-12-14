@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.2.0] — 2026-12-14
+
+### Removed
+- **Verification codes (OTP) for high-risk COD orders.** Meta doesn't allow this account to create verification-code messages, so the feature could never send. Removed from Orders & COD, plans, message templates, Ops and AI Command. High-risk COD orders get the normal Confirm / Cancel / Talk to agent buttons, like every COD order.
+
+### Database
+- Migration `20261214100000_remove_cod_otp` drops `ShopSettings.codOtpHighRisk` and `Message.riskCheck`, and cancels any code that was still waiting to send. Runs automatically on start.
+
 ## [1.1.0] — 2026-12-14
 
 Ready for Shopify App Store review.
