@@ -194,22 +194,6 @@ export async function endPlan(shop: string) {
   ]);
 }
 
-/** Ops: a payment made outside Shopify (bank transfer, cash): counted as revenue and starts the plan. */
-export async function recordManualPayment(shop: string, plan: PlanName, amount: number, days: number, reference: string) {
-  const now = new Date();
-  const periodEnds = new Date(now.getTime() + days * DAY);
-  await db.$transaction([
-    db.planPurchase.create({ data: { id: `manual:${now.getTime()}:${Math.random().toString(36).slice(2, 8)}`, shop, plan, amount, test: false } }),
-    db.shopSettings.update({ where: { shop }, data: { planOverride: null } }),
-    db.billingPlan.upsert({
-      where: { shop },
-      create: { shop, planName: plan, purchasedAt: now, periodEnds, status: "MANUAL" },
-      update: { planName: plan, purchasedAt: now, periodEnds, status: "MANUAL" },
-    }),
-  ]);
-  return `${plan} plan paid manually (${usd(amount)}${reference ? `, ref ${reference}` : ""}), until ${periodEnds.toDateString()}.`;
-}
-
 /** Ops: extra messages for the current period only. */
 export async function addBonusMessages(shop: string, n: number) {
   const p = await planStatus(shop);
@@ -218,4 +202,14 @@ export async function addBonusMessages(shop: string, n: number) {
   const total = (same ? s!.bonusMessages : 0) + n;
   await db.shopSettings.update({ where: { shop }, data: { bonusMessages: Math.max(0, total), bonusPeriodStart: p.periodStart } });
   return Math.max(0, total);
+}
+
+/**
+ * Shopify charges must be test charges on Partner development stores (App Store reviewers install there)
+ * and outside production. check() and request() must use the same value, or a test purchase isn't found.
+ */
+export async function testCharges(shop: string) {
+  if (process.env.NODE_ENV !== "production") return true;
+  const b = await db.billingPlan.findUnique({ where: { shop }, select: { isDevStore: true } });
+  return Boolean(b?.isDevStore);
 }

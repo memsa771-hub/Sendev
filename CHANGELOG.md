@@ -2,6 +2,27 @@
 
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.1.0] — 2026-12-14
+
+Ready for Shopify App Store review.
+
+### Added
+- **New app icon** (green tag with a check) in the listing kit, the favicon and the public pages.
+- **Public home page** at `/` and **privacy policy** at `/privacy`, both with a footer linking each other.
+- **Listing kit** in `docs/listing/LISTING.md`: listing text, pricing, screenshots to take, protected customer data answers, reviewer test steps and a pre-submit checklist.
+
+### Changed
+- **Install only from Shopify.** The home page no longer asks for a store domain; `/auth/login` sends visitors to the home page.
+- **Billing uses test charges on development stores** (the kind Shopify reviewers use). Live stores are charged normally.
+- **Uninstall ends the paid plan.** A reinstall starts on Free; the install date stays, so the free trial isn't given twice.
+- **WhatsApp settings** show a one-step "Start sending" (the app's shared number) until Meta's Embedded Signup is configured, instead of a disabled button.
+- **Admin language** stays left-to-right until Arabic and Urdu are fully translated.
+- App URL is now `https://whatsapp.sendev.org`.
+- `deploy/setup-server.sh` can install from code already uploaded to the app folder (no git needed).
+
+### Removed
+- Ops: recording a payment made outside Shopify. Charges go through Shopify Billing only.
+
 ## [1.0.2] — 2026-12-11
 
 Fixes from the second QA report (Smart WA Automation report).

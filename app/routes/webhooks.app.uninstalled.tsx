@@ -19,6 +19,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     data: { status: "cancelled", lastError: "App uninstalled" },
   });
   await db.campaign.updateMany({ where: { shop, status: "scheduled" }, data: { status: "cancelled" } });
+  // Shopify cancels the subscription on uninstall, so a reinstall starts on Free. The install date
+  // stays, so the free trial isn't granted again.
+  await db.billingPlan.updateMany({
+    where: { shop },
+    data: { planName: null, subscriptionId: null, status: "CANCELLED", purchasedAt: null, periodEnds: null },
+  });
 
   return new Response();
 };

@@ -1,11 +1,11 @@
 // Ops: one shop's plan and money. Change plan (up or down, for N days or permanently), end or extend it,
-// message limit and extra messages, inbox seats, extra features, a discount, AI questions, manual payments.
+// message limit and extra messages, inbox seats, extra features, a discount, AI questions, payment history.
 // Full-control and billing-only staff can change things here; read-only staff can look.
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Link, useFetcher, useLoaderData } from "react-router";
 import db from "../db.server";
 import { audit, requireOps } from "../ops.server";
-import { addBonusMessages, endPlan, extendPlan, grantPlan, planStatus, recordManualPayment } from "../lib/billing/plans.server";
+import { addBonusMessages, endPlan, extendPlan, grantPlan, planStatus } from "../lib/billing/plans.server";
 import { FEATURES, billingEvent, getPlanCatalog, getSale, offerFor } from "../lib/billing/pricing.server";
 import { FEATURE_LABEL, PLANS, usd, type Feature, type PlanName } from "../lib/billing/plans";
 import { aiAllowance } from "../lib/ai/ai.server";
@@ -159,18 +159,6 @@ export const action = async ({ request, params }: ActionFunctionArgs): Promise<R
     await log("ai_limit", v === null ? "AI tokens back to the plan's allowance" : `${v} AI tokens a month`);
     return { ok: true, message: "Monthly AI allowance saved." };
   }
-  if (intent === "manual") {
-    const plan = String(f.get("plan")) as PlanName;
-    const amount = Number(f.get("amount"));
-    const days = int("days", 1, 3650);
-    const ref = String(f.get("ref") ?? "").trim().slice(0, 100);
-    if (!PLANS.includes(plan) || plan === "Free") return { ok: false, message: "Choose a paid plan." };
-    if (!(amount >= 0) || amount > 100_000) return { ok: false, message: "Enter the amount received." };
-    if (days === null) return { ok: false, message: "Days must be 1 to 3650." };
-    const message = await recordManualPayment(shop, plan, Math.round(amount * 100) / 100, days, ref);
-    await log("manual_payment", `${plan} for ${days} days${ref ? `, ref ${ref}` : ""}`, { plan, amount });
-    return { ok: true, message };
-  }
   return { ok: false, message: "Unknown action" };
 };
 
@@ -315,21 +303,6 @@ export default function ShopBilling() {
       </div>
 
       <div className="grid g2" style={{ marginBottom: 16 }}>
-        <f.Form method="post" className="card pad stack" style={{ gap: 10 }}>
-          <input type="hidden" name="intent" value="manual" />
-          <div className="t">Record a payment made outside Shopify</div>
-          <div className="small faint">For a bank transfer or cash payment. It counts as revenue and starts the plan from today.</div>
-          <div className="row" style={{ flexWrap: "wrap" }}>
-            <select className="select" name="plan" defaultValue="Standard" disabled={ro || busy} aria-label="Paid plan" style={{ width: 130 }}>{PLANS.filter((p) => p !== "Free").map((p) => <option key={p}>{p}</option>)}</select>
-            <span className="small faint">$</span>
-            <input className="input num" name="amount" type="number" min={0} step="0.01" placeholder="amount" style={{ width: 100 }} disabled={ro || busy} aria-label="Amount" />
-            <input className="input num" name="days" type="number" min={1} defaultValue={30} style={{ width: 80 }} disabled={ro || busy} aria-label="Days" />
-            <span className="small faint">days</span>
-          </div>
-          <input className="input" name="ref" placeholder="Reference (transfer ID, receipt)" disabled={ro || busy} aria-label="Reference" />
-          <div><button className="btn" disabled={ro || busy}>Record payment</button></div>
-        </f.Form>
-
         <div className="card">
           <div className="card-h" style={{ paddingBottom: 6 }}><div className="t">Payments</div></div>
           <table className="tbl"><tbody>{d.purchases.map((p) => (

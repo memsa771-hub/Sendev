@@ -27,8 +27,10 @@ fi
 # Code
 if [ -d "$APP_DIR/.git" ]; then
   git -C "$APP_DIR" pull --ff-only
+elif [ -f "$APP_DIR/docker-compose.yml" ]; then
+  echo "Using the code already in $APP_DIR (uploaded without git)."
 else
-  if [ -z "${REPO:-}" ]; then echo "Set REPO to the repository's git URL, e.g. REPO=git@github.com:owner/repo.git"; exit 1; fi
+  if [ -z "${REPO:-}" ]; then echo "Set REPO to the repository's git URL, or upload the code to $APP_DIR first."; exit 1; fi
   git clone --branch "$BRANCH" "$REPO" "$APP_DIR"
 fi
 cd "$APP_DIR"

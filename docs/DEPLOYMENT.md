@@ -49,6 +49,12 @@ ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519   # on the server
 cat ~/.ssh/id_ed25519.pub                          # add under the repository's Settings → Deploy keys (read-only)
 ```
 
+Without GitHub access on the server, upload the code to the app folder instead (for example `git archive main | ssh user@server "tar -x -C /var/www/myapp"`) and run the script from there; it uses the uploaded code:
+
+```bash
+sudo APP_DIR=/var/www/myapp sh /var/www/myapp/deploy/setup-server.sh
+```
+
 `deploy/setup-server.sh` can be run again at any time: it pulls the latest code of the checked-out branch and restarts the containers. An existing `.env` is never overwritten.
 
 When it finishes it prints the app URL and the generated admin console password.

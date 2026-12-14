@@ -3,7 +3,7 @@ import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { activatePurchase, grantPlan, planStatus } from "../lib/billing/plans.server";
+import { testCharges, activatePurchase, grantPlan, planStatus } from "../lib/billing/plans.server";
 import { FEATURES, FEATURE_LABEL, INCLUDED_EVERYWHERE, PLANS, aiQuestions, usd, durationLabel, type Feature, type PlanName } from "../lib/billing/plans";
 import { billingEvent, couponProblem, getPlanCatalog, getSale, normalizeCode, offerFor } from "../lib/billing/pricing.server";
 import { updateSettings } from "../lib/core/settings.server";
@@ -12,7 +12,6 @@ import type { ReactNode } from "react";
 import { Badge, Card, Kpi, Kpis, Mfs, PageHead } from "../components/mfs";
 import { dayLabel } from "../components/ui";
 
-const isTest = process.env.NODE_ENV !== "production";
 
 // One line under each feature in the comparison table.
 const FEATURE_DETAIL: Record<Feature, string> = {
@@ -29,7 +28,7 @@ const FEATURE_DETAIL: Record<Feature, string> = {
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, billing } = await authenticate.admin(request);
   // Picks up a purchase approved on Shopify's payment page.
-  const check = await billing.check({ isTest });
+  const check = await billing.check({ isTest: await testCharges(session.shop) });
   for (const p of check.oneTimePurchases) await activatePurchase(session.shop, p);
   const [catalog, sale, s] = await Promise.all([
     getPlanCatalog(),
@@ -100,7 +99,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
   // Remember the offered price, so the purchase is recorded at what the merchant actually paid.
   await db.planQuote.create({ data: { shop: session.shop, plan, basePrice: offer.base, amount: offer.price, source: offer.source, coupon: offer.coupon } });
-  return billing.request({ plan, isTest, amount: offer.price });
+  return billing.request({ plan, isTest: await testCharges(session.shop), amount: offer.price });
 };
 
 export default function Plan() {

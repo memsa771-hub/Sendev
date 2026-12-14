@@ -204,7 +204,24 @@ export default function WhatsAppConnection() {
         </Section>
       )}
 
-      {!connected && (
+      {!connected && !signup && (
+        <Section heading="Connect WhatsApp" sub="Start sending from the app's WhatsApp number">
+          <s-stack gap="base">
+            <s-paragraph>
+              Messages go out through Meta&apos;s official WhatsApp Cloud API from the app&apos;s verified business number. There is no device linking or QR code.
+            </s-paragraph>
+            {sharedAvailable ? (
+              <s-stack direction="inline" gap="base">
+                <s-button variant="primary" loading={fetcher.state !== "idle"} onClick={() => fetcher.submit({ intent: "use_shared" }, { method: "post", encType: "application/json" })}>Start sending</s-button>
+              </s-stack>
+            ) : (
+              <s-text color="subdued">WhatsApp sending is being set up for this store. Contact support if this message stays.</s-text>
+            )}
+          </s-stack>
+        </Section>
+      )}
+
+      {!connected && signup && (
         <Section heading="Connect your WhatsApp Business number" sub="Sign in with Meta to link your number">
           <s-stack gap="base">
             <s-paragraph>
@@ -216,8 +233,7 @@ export default function WhatsAppConnection() {
               <s-list-item>Meta may ask for business details. Verification unlocks higher messaging limits.</s-list-item>
             </s-ordered-list>
             <s-stack direction="inline" gap="base" alignItems="center">
-              <s-button variant="primary" disabled={!signup || !ready} loading={fetcher.state !== "idle"} onClick={connect}>Connect with Meta</s-button>
-              {!signup && <s-text color="subdued">One-click connect becomes available once Meta approves this app as a Tech Provider.</s-text>}
+              <s-button variant="primary" disabled={!ready} loading={fetcher.state !== "idle"} onClick={connect}>Connect with Meta</s-button>
             </s-stack>
             {sharedAvailable && (
               <>

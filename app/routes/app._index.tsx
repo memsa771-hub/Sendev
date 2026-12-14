@@ -107,6 +107,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   return {
     days,
     connected: !!conn,
+    selfSignup: Boolean(process.env.META_EMBEDDED_CONFIG_ID && process.env.META_APP_ID),
     ownNumber: ownNumber > 0,
     phone,
     banner,
@@ -158,11 +159,18 @@ const CONNECT_STEPS: [string, string][] = [
   ["Connect, then wait for approval", "Press Connect with Meta. Your messages are sent to WhatsApp for approval automatically, and go out once approved."],
 ];
 
-function ConnectCard() {
+const SHARED_STEPS: [string, string][] = [
+  ["Turn on WhatsApp", "Open WhatsApp settings and press Start sending. Messages go out from the app's verified business number."],
+  ["Pick your messages", "Turn on order confirmation, COD checks or cart reminders in Automations."],
+  ["Send yourself a test", "Use Send a test message to see a message arrive on your phone."],
+];
+
+function ConnectCard({ selfSignup }: { selfSignup: boolean }) {
+  const steps = selfSignup ? CONNECT_STEPS : SHARED_STEPS;
   return (
-    <Card title="Connect your WhatsApp" sub="Takes about 10 minutes. Through Meta's official WhatsApp Cloud API, so your number is never at risk of a ban."
+    <Card title="Connect your WhatsApp" sub={selfSignup ? "Takes about 10 minutes. Through Meta's official WhatsApp Cloud API, so your number is never at risk of a ban." : "Takes a minute. Through Meta's official WhatsApp Cloud API."}
       action={<s-button variant="primary" href="/app/settings/whatsapp">Connect WhatsApp</s-button>}>
-      {CONNECT_STEPS.map(([title, desc], i) => (
+      {steps.map(([title, desc], i) => (
         <div className="stp" key={title}>
           <span className="dot num">{i + 1}</span>
           <div>
@@ -304,7 +312,7 @@ export default function Dashboard() {
       <Mfs>
         {!d.connected ? (
           <div className="grid g2e">
-            <ConnectCard />
+            <ConnectCard selfSignup={d.selfSignup} />
             {planCard}
           </div>
         ) : (

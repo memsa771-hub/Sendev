@@ -1,66 +1,39 @@
-import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { redirect, Form, useActionData, useLoaderData } from "react-router";
+// Public home page. Merchants install and open the app from Shopify (App Store or admin), so this page never
+// asks for a store address: requests that carry ?shop= go straight into the embedded app.
+import type { LoaderFunctionArgs, MetaFunction } from "react-router";
+import { redirect } from "react-router";
+import { PublicPage, publicStyles as styles } from "../../components/PublicPage";
 
-import { login } from "../../shopify.server";
-import { loginErrorMessage } from "./error.server";
-
-import styles from "./styles.module.css";
+export const meta: MetaFunction = () => [
+  { title: "Sendev: Smart WA Automation" },
+  { name: "description", content: "WhatsApp order confirmation, COD verification and cart recovery for Shopify stores." },
+];
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const url = new URL(request.url);
-
-  if (url.searchParams.get("shop")) {
-    throw redirect(`/app?${url.searchParams.toString()}`);
-  }
-
-  return { showForm: Boolean(login) };
+  if (url.searchParams.get("shop")) throw redirect(`/app?${url.searchParams.toString()}`);
+  return null;
 };
 
-export const action = async ({ request }: ActionFunctionArgs) => {
-  const errors = loginErrorMessage(await login(request));
-
-  return { errors };
-};
-
-export default function App() {
-  const { showForm } = useLoaderData<typeof loader>();
-  const actionData = useActionData<typeof action>();
-  const errors = actionData?.errors;
-
+export default function Home() {
   return (
-    <div className={styles.index}>
-      <div className={styles.content}>
-        <h1 className={styles.heading}>Sendev: Smart WA Automation</h1>
-        <p className={styles.text}>
-          Confirm orders, verify cash on delivery and recover carts on WhatsApp.
-        </p>
-        {showForm && (
-          <Form className={styles.form} method="post">
-            <label className={styles.label}>
-              <span>Shop domain</span>
-              <input className={styles.input} type="text" name="shop" placeholder="your-store.myshopify.com" autoComplete="off" />
-              <span className={styles.hint}>{errors?.shop ?? "Enter your store's myshopify.com address"}</span>
-            </label>
-            <button className={styles.button} type="submit">
-              Log in
-            </button>
-          </Form>
-        )}
-        <ul className={styles.list}>
-          <li>
-            <strong>Confirm every order</strong>. Customers get a WhatsApp
-            message as soon as they order, then shipping updates.
-          </li>
-          <li>
-            <strong>Catch fake COD orders</strong>. Customers confirm or cancel
-            cash-on-delivery orders with one tap.
-          </li>
-          <li>
-            <strong>Recover abandoned carts</strong>. Opted-in shoppers get
-            reminders with a personal discount code.
-          </li>
-        </ul>
-      </div>
-    </div>
+    <PublicPage>
+      <section className={styles.hero}>
+        <div>
+          <h1 className={styles.heading}>WhatsApp order confirmation for Shopify</h1>
+          <p className={styles.lead}>
+            Confirm every order on WhatsApp, verify cash-on-delivery orders with one tap, send shipping updates and
+            recover abandoned carts, all through Meta&apos;s official WhatsApp Cloud API.
+          </p>
+          <p className={styles.note}>Install Sendev from the Shopify App Store, then open it from your Shopify admin.</p>
+        </div>
+        <img src="/icon-512.png" alt="Sendev logo" width={300} height={300} />
+      </section>
+      <ul className={styles.features}>
+        <li><strong>Confirm every order</strong>Customers get a WhatsApp message as soon as they order, then a shipping update.</li>
+        <li><strong>Stop fake COD orders</strong>Customers confirm or cancel cash-on-delivery orders with one tap; the order is tagged in Shopify.</li>
+        <li><strong>Recover carts</strong>Shoppers who signed up for WhatsApp offers get reminders, with optional single-use discount codes.</li>
+      </ul>
+    </PublicPage>
   );
 }

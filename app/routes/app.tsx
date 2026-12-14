@@ -1,7 +1,7 @@
 import type { HeadersFunction, LinksFunction, LoaderFunctionArgs } from "react-router";
 import { useEffect, useState } from "react";
 import { Outlet, isRouteErrorResponse, useLoaderData, useLocation, useRouteError } from "react-router";
-import { RTL, adminLocale, translate } from "../i18n";
+import { adminLocale, translate } from "../i18n";
 import { LocaleContext } from "../components/admin";
 import { schemeCss } from "../components/mfs";
 import { boundary } from "@shopify/shopify-app-react-router/server";
@@ -36,7 +36,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   await db.billingPlan.upsert({ where: { shop: session.shop }, create: { shop: session.shop, ...profile }, update: profile });
   if (new URL(request.url).searchParams.has("charge_id")) {
     const { billing } = await authenticate.admin(request);
-    const check = await billing.check({ isTest: process.env.NODE_ENV !== "production" });
+    // Same rule as the Plan page: test charges on development stores (see testCharges).
+    const check = await billing.check({ isTest: process.env.NODE_ENV !== "production" || plan.dev });
     for (const p of check.oneTimePurchases) await activatePurchase(session.shop, p);
   }
   const [conn, blocked] = await Promise.all([getConnection(session.shop), sendingBlocked(session.shop)]);
@@ -73,7 +74,8 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.lang = uiLocale;
-    document.documentElement.dir = RTL.includes(uiLocale) ? "rtl" : "ltr";
+    // Right-to-left layout stays off until Arabic and Urdu are fully translated.
+    document.documentElement.dir = "ltr";
   }, [uiLocale]);
 
   return (

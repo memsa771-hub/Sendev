@@ -5,7 +5,7 @@
 # Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
 
 client_id = "9aae3ff22be0f42b2b42eb2dcd19ecb8"
-application_url = "https://104-252-30-182.sslip.io"
+application_url = "https://whatsapp.sendev.org"
 embedded = true
 name = "Sendev: Smart WA Automation"
 
@@ -18,7 +18,7 @@ scopes = "read_orders,write_orders,read_fulfillments,read_customers,write_custom
 api_version = "2026-07"
 
 [auth]
-redirect_urls = [ "https://104-252-30-182.sslip.io/auth/callback", "https://104-252-30-182.sslip.io/auth/shopify/callback", "https://104-252-30-182.sslip.io/api/auth/callback" ]
+redirect_urls = [ "https://whatsapp.sendev.org/auth/callback", "https://whatsapp.sendev.org/auth/shopify/callback", "https://whatsapp.sendev.org/api/auth/callback" ]
 
 [build]
 # The app is live on the server: `shopify app dev` must not point it at a tunnel.

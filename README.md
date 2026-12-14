@@ -252,6 +252,7 @@ Please report security issues privately to the maintainers rather than in a publ
 |---|---|
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Server setup, environments, updates, backups, restore, rollback |
 | [docs/OPERATIONS.md](docs/OPERATIONS.md) | Running the platform: admin console, WhatsApp and Meta, templates, plans, AI Command |
+| [docs/listing/LISTING.md](docs/listing/LISTING.md) | Shopify App Store listing kit: listing text, icon, screenshots, reviewer steps, pre-submit checklist |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Branching, commits, pull requests and releases |
 | [CHANGELOG.md](CHANGELOG.md) | Release history |
 | [.env.example](.env.example) | Every configuration variable |

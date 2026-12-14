@@ -1,7 +1,6 @@
 // Admin language follows the merchant's Shopify admin language. English, Arabic and Urdu cover the
 // menu and page titles; other languages fall back to English until their strings are added.
 // The Arabic and Urdu text needs a native-speaker review before release.
-export const RTL = ["ar", "ur", "he", "fa"];
 
 const STRINGS: Record<string, Record<string, string>> = {
   ar: {

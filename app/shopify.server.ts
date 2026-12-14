@@ -64,5 +64,4 @@ export const authenticate = {
   admin: (async (request: Request) => (isPreview(request) ? previewAdmin() : realAdmin(request))) as typeof realAdmin,
 };
 export const unauthenticated = shopify.unauthenticated;
-export const login = shopify.login;
 export const sessionStorage = shopify.sessionStorage;
