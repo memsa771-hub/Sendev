@@ -43,6 +43,12 @@ export async function fulfilledRuleOrder(shop: string, orderId: string, storeNam
   };
 }
 
+/** A rule turned off or deleted: its messages still waiting for their time are not sent any more. */
+export async function cancelRuleMessages(shop: string, ruleId: string) {
+  const { count } = await db.message.updateMany({ where: { shop, type: `rule:${ruleId}`, status: "queued" }, data: { status: "cancelled", lastError: "Not sent: the automation was turned off" } });
+  return count;
+}
+
 /**
  * Runs each active rule at most once per order. A deleted or unapproved template fails safely and is shown on the rule.
  * Marketing templates only go to customers who opted in; the check runs again when a delayed message is due.
@@ -61,7 +67,16 @@ export async function runRules(shop: string, trigger: RuleTrigger, o: RuleOrder)
 async function runRule(shop: string, r: Awaited<ReturnType<typeof db.automationRule.findMany>>[number], o: RuleOrder) {
   {
     if (r.action === "tag" && r.tag) {
-      await tagOrder(shop, o.orderId, [r.tag]);
+      // "Order tagged" runs on every later change of the order too: the tag is there already, so nothing to do.
+      if (o.tags.some((t) => t.toLowerCase() === r.tag!.toLowerCase())) return;
+      const done = await tagOrder(shop, o.orderId, [r.tag]);
+      const failed = !done?.tagsAdd || done.tagsAdd.userErrors.length > 0;
+      await db.automationRule.update({
+        where: { id: r.id },
+        data: failed
+          ? { lastError: `Shopify didn't add the tag to ${o.orderName}${done?.tagsAdd?.userErrors[0] ? `: ${done.tagsAdd.userErrors[0].message}` : "."}` }
+          : { tagged: { increment: 1 }, lastRunAt: new Date(), lastError: null },
+      });
       return;
     }
     if (r.action !== "send" || !r.libraryTemplateId || !o.phone) return;
@@ -75,16 +90,16 @@ async function runRule(shop: string, r: Awaited<ReturnType<typeof db.automationR
       return;
     }
     const { name, language } = t;
+    const params = fillParams(t.vars, { firstName: o.customerName, storeName: o.storeName, storeLink: `https://${shop}`, orderNumber: o.orderName }, JSON.parse(r.customValues || "[]") as string[]);
+    const marketing = t.category === "MARKETING";
     // Plan ended or its message allowance is used up: keep a visible record instead of sending.
     const blocked = await sendingBlocked(shop);
     if (blocked) {
       await db.message.create({
-        data: { shop, orderId: o.orderId, orderName: o.orderName, type, priority: PRIORITY.shipping, toPhone: o.phone, customerName: o.customerName, templateName: name, language, params: "[]", status: "failed", lastError: blocked },
+        data: { shop, orderId: o.orderId, orderName: o.orderName, type, priority: PRIORITY.shipping, toPhone: o.phone, customerName: o.customerName, templateName: name, language, params: JSON.stringify(params), pricingCategory: marketing ? "marketing" : null, status: "failed", lastError: blocked },
       });
       return;
     }
-    const params = fillParams(t.vars, { firstName: o.customerName, storeName: o.storeName, storeLink: `https://${shop}`, orderNumber: o.orderName }, JSON.parse(r.customValues || "[]") as string[]);
-    const marketing = t.category === "MARKETING";
     const optedIn = !marketing || (await canMarket(shop, o.phone));
     await db.message.create({
       data: {
@@ -96,7 +111,7 @@ async function runRule(shop: string, r: Awaited<ReturnType<typeof db.automationR
         ...(optedIn ? {} : { status: "cancelled", lastError: "Not sent: offer message and the customer hasn't signed up for WhatsApp offers" }),
       },
     });
-    if (r.lastError) await db.automationRule.update({ where: { id: r.id }, data: { lastError: null } });
+    await db.automationRule.update({ where: { id: r.id }, data: { lastError: null, lastRunAt: new Date() } });
     processQueue().catch(() => {});
   }
 }

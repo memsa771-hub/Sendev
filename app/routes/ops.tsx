@@ -34,7 +34,7 @@ const NAV: { group: string; items: { to: string; label: string; icon: string; bi
     group: "Settings",
     items: [
       { to: "/ops/config", label: "Configuration", icon: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 14H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 3V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1A1.7 1.7 0 0 0 21 10h0a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" },
-      { to: "/ops/users", label: "Admins", icon: "M16 21v-2a4 4 0 0 0-8 0v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z" },
+      { to: "/ops/users", label: "Admins", billing: true, icon: "M16 21v-2a4 4 0 0 0-8 0v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z" },
       { to: "/ops/audit", label: "Audit log", icon: "M9 5h11M9 12h11M9 19h11M4 5h.01M4 12h.01M4 19h.01" },
     ],
   },
@@ -67,7 +67,7 @@ export default function Ops() {
                 <div className="nav-group">{g.group}</div>
                 {items.map((i) => (
                   <NavLink key={i.to} to={i.to} end={i.end} className={({ isActive }) => `nav${isActive || (i.to === (role === "billing" ? "/ops/billing" : "/ops") && pathname.startsWith("/ops/shops")) ? " on" : ""}`}>
-                    <Icon d={i.icon} />{i.label}
+                    <Icon d={i.icon} />{role === "billing" && i.to === "/ops/users" ? "My password" : i.label}
                   </NavLink>
                 ))}
               </div>

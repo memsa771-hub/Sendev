@@ -51,7 +51,7 @@ const GROUPS: { title: string; fields: Field[] }[] = [
     title: "Messages and delivery",
     fields: [
       { key: "messageStyle", label: "Message style", kind: "select", options: [["friendly", "Friendly"], ["professional", "Professional"], ["concise", "Concise"]] },
-      { key: "deliveryPriority", label: "Delivery priority", kind: "select", options: [["high", "High"], ["normal", "Normal"], ["cost", "Cost-saving"]] },
+      { key: "deliveryPriority", label: "Delivery priority", kind: "select", options: [["normal", "Normal"], ["cost", "Cost-saving"]] },
       { key: "ownerPhone", label: "Owner phone for the weekly AI digest", kind: "text" },
     ],
   },

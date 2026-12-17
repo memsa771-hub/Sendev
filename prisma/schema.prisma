@@ -33,13 +33,14 @@ model Session {
   refreshTokenExpires DateTime?
 }
 
-// One WhatsApp Business number per shop. Filled by Embedded Signup later;
-// until then the app falls back to the WHATSAPP_* values in .env.
+// The store's own WhatsApp Business number: connected with Meta's sign-up window, or by pasting the details of
+// the merchant's own Meta app. Stores without one can use the app's shared number (WHATSAPP_* in .env).
 model WabaConnection {
   shop          String   @id
   wabaId        String
   phoneNumberId String   @unique
-  accessToken   String
+  accessToken   String   // encrypted
+  appSecret     String?  // encrypted; set when the merchant connected their own Meta app (its events are signed with it)
   displayName   String?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -50,12 +51,13 @@ model ShopSettings {
   shop             String  @id
   confirmEnabled   Boolean @default(true)  // send any confirmation at all
   codVerify        Boolean @default(true)  // COD orders get Yes/No buttons
+  thankYouReply    Boolean @default(true)  // answer "Confirm order" with a thank-you message
   cancelOnNo       Boolean @default(true)  // "No, cancel" reply cancels the order in Shopify
   cancelAfterHours Int     @default(24)    // no reply → tag "No reply" + cancel; 0 = never
   retries          Int     @default(1)     // reminders before giving up
   retryWaitHours   Int     @default(6)
   scheme           String  @default("teal")
-  sharedOff        Boolean @default(false) // store disconnected the app's shared WhatsApp number
+  sharedOff        Boolean @default(true) // false = the store chose to send from the app's shared WhatsApp number
   setupDone        String  @default("[]")  // JSON array of finished setup step indexes
   setupDismissed   Boolean @default(false) // Home setup guide hidden by the merchant
   // Cart recovery: 3 reminder steps (1h, 24h, 48h); steps 2 and 3 carry a discount code
@@ -99,7 +101,7 @@ model ShopSettings {
   killSelfService  Boolean @default(false)
   killAi           Boolean @default(false)
   messageStyle     String  @default("friendly") // friendly | professional | concise
-  deliveryPriority String  @default("normal")   // high | normal | cost
+  deliveryPriority String  @default("normal")   // normal | cost
   ruleVip          Boolean @default(false)
   vipAmount        Float   @default(150)
   flowIds          String  @default("{}") // Meta Flow ids: returns, address
@@ -138,6 +140,9 @@ model Message {
   availableAt  DateTime  @default(now())
   createdAt    DateTime  @default(now())
   sentAt       DateTime?
+  firstSentAt  DateTime? // first time this message went out; the COD no-reply deadline counts from here
+  pendingAction String?  // JSON { tag, cancelNote } still to be done on the Shopify order (Shopify was unreachable)
+  actionTries  Int       @default(0)
   deliveredAt  DateTime? // from Meta's delivery report
   readAt       DateTime?
   billable     Boolean?  // Meta's pricing on the delivery report: charged or free
@@ -148,6 +153,7 @@ model Message {
 
   @@unique([shop, orderId, type])
   @@index([status, priority, availableAt])
+  @@index([shop, toPhone, createdAt])
   @@index([shop, createdAt])
 }
 
@@ -284,6 +290,7 @@ model ConsentLog {
   copyShown  String?
   sourceUrl  String?
   orderId    String?
+  orderName  String?  // e.g. #1001
   createdAt  DateTime @default(now())
 
   @@index([shop, phone, createdAt])
@@ -416,6 +423,8 @@ model AutomationRule {
   delayHours Int     @default(0) // wait before sending (send actions only)
   active    Boolean  @default(true)
   lastError String?
+  tagged    Int       @default(0) // orders this rule tagged (tag rules send no message to count)
+  lastRunAt DateTime?
   createdAt DateTime @default(now())
 
   @@index([shop])

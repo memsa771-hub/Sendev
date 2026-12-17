@@ -11,6 +11,21 @@ export function normalizePhone(raw: string | null | undefined, country?: string 
   return parsed.number.replace("+", "");
 }
 
+/**
+ * WhatsApp writes some countries' numbers with or without an extra digit: Mexico 52 / 521, Argentina 54 / 549,
+ * Brazil with or without the 9 after the area code. All forms of one number, the given one first.
+ */
+export function phoneForms(digits: string): string[] {
+  const out = [digits];
+  if (/^521\d{10}$/.test(digits)) out.push(`52${digits.slice(3)}`);
+  else if (/^52\d{10}$/.test(digits)) out.push(`521${digits.slice(2)}`);
+  else if (/^549\d{10}$/.test(digits)) out.push(`54${digits.slice(3)}`);
+  else if (/^54\d{10}$/.test(digits)) out.push(`549${digits.slice(2)}`);
+  else if (/^55\d{2}9\d{8}$/.test(digits)) out.push(digits.slice(0, 4) + digits.slice(5));
+  else if (/^55\d{10}$/.test(digits)) out.push(`${digits.slice(0, 4)}9${digits.slice(4)}`);
+  return out;
+}
+
 export function isCodOrder(gatewayNames: string[] | null | undefined): boolean {
   return (gatewayNames ?? []).some((g) => /cash[\s_-]*on[\s_-]*delivery|\bcod\b/i.test(g));
 }
@@ -129,6 +144,7 @@ type FollowUpMsg = {
   remindersSent: number;
   createdAt: Date;
   sentAt: Date | null;
+  firstSentAt: Date | null;
 };
 type FollowUpPolicy = { retries: number; retryWaitHours: number; cancelAfterHours: number };
 
@@ -137,7 +153,9 @@ export function followUpAction(m: FollowUpMsg, p: FollowUpPolicy, now: Date): "r
   if (m.type !== "cod_order_verification" || m.reply || !m.sentAt) return null;
   if (!["sent", "delivered", "read"].includes(m.status)) return null;
   const hoursSince = (d: Date) => (now.getTime() - d.getTime()) / 3_600_000;
-  if (p.cancelAfterHours > 0 && hoursSince(m.createdAt) >= p.cancelAfterHours) return "give_up";
+  // From when the customer first got it, not from when it was queued: a message that waited (or was sent
+  // again by the merchant) still gives the customer the full time to answer.
+  if (p.cancelAfterHours > 0 && hoursSince(m.firstSentAt ?? m.createdAt) >= p.cancelAfterHours) return "give_up";
   if (m.remindersSent < p.retries && hoursSince(m.sentAt) >= p.retryWaitHours) return "remind";
   return null;
 }
@@ -195,7 +213,8 @@ export function discountCode(rand: () => number = Math.random) {
 
 // ---- Self-service ----
 
-export const OPT_OUT = /^\s*(stop|unsubscribe|opt[\s-]?out)\s*[.!]*\s*$/i;
+/** "STOP", "Unsubscribe", "opt out", and button texts such as "Stop promotions". */
+export const OPT_OUT = /^\s*(stop|unsubscribe|opt[\s-]?out)(\s+(all|me|please|promotions?|promos?|offers?|messages?|marketing))*\s*[.!]*\s*$/i;
 
 /** Interactive reply ids: "ss:<action>:<order gid>". */
 export function parseSelfServiceId(id: string): { action: "return" | "address" | "reorder"; orderId: string } | null {

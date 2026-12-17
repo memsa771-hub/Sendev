@@ -1,4 +1,4 @@
-// Customer-initiated chat: STOP opt-out, verification codes, and a self-service menu
+// Customer-initiated chat: STOP opt-out and a self-service menu
 // (return, change address, reorder) answered from live Shopify data.
 // Uses WhatsApp list and text messages, which are free inside the 24h window the customer just opened.
 import db from "../../db.server";
@@ -6,7 +6,8 @@ import { getConnection } from "./config.server";
 import { sendList, sendMessage } from "./cloudApi.server";
 import { flowMessage } from "./flows.server";
 import { recordInbound, sendChat } from "./inbox.server";
-import { OPT_OUT, parseSelfServiceId } from "../core/logic";
+import { OPT_OUT, parseSelfServiceId, phoneForms } from "../core/logic";
+import { logJob } from "../core/platform.server";
 import { hasFeature } from "../billing/plans.server";
 import { getSettings } from "../core/settings.server";
 import {
@@ -16,7 +17,7 @@ import {
   returnableItems,
   unsubscribeWhatsApp,
   updateShippingAddress,
-  addAddressRequest,
+  addOrderRequest,
 } from "../shopify/shopifyOrders.server";
 
 export type Inbound = {
@@ -52,18 +53,24 @@ export async function resolveShop(phoneNumberId: string | undefined, from: strin
   // The app's shared number: only shops that actually send from it can own this conversation.
   // A shop with its own number (or that disconnected the shared one) must never get these messages.
   const own = (await db.wabaConnection.findMany({ select: { shop: true } })).map((c) => c.shop);
-  const off = (await db.shopSettings.findMany({ where: { sharedOff: true }, select: { shop: true } })).map((s) => s.shop);
-  const excluded = [...new Set([...own, ...off])];
-  const last = await db.message.findFirst({ where: { toPhone: from, shop: { notIn: excluded } }, orderBy: { createdAt: "desc" } });
+  const shared = (await db.shopSettings.findMany({ where: { sharedOff: false, shop: { notIn: own } }, select: { shop: true } })).map((s) => s.shop);
+  const last = await db.message.findFirst({ where: { toPhone: { in: phoneForms(from) }, shop: { in: shared } }, orderBy: { createdAt: "desc" } });
   if (last) return last.shop;
-  const shops = (await db.session.findMany({ where: { isOnline: false }, select: { shop: true }, distinct: ["shop"] }))
-    .filter((s) => !excluded.includes(s.shop));
+  const shops = await db.session.findMany({ where: { isOnline: false, shop: { in: shared } }, select: { shop: true }, distinct: ["shop"] });
   return shops.length === 1 ? shops[0].shop : null;
 }
 
-export async function handleCustomerMessage(m: Inbound, phoneNumberId?: string) {
-  const shop = await resolveShop(phoneNumberId, m.from);
+/** The customer's number the way our messages have it: WhatsApp writes some countries' numbers differently. */
+async function storedPhone(shop: string, from: string) {
+  const forms = phoneForms(from);
+  if (forms.length === 1) return from;
+  return (await db.message.findFirst({ where: { shop, toPhone: { in: forms } }, orderBy: { createdAt: "desc" } }))?.toPhone ?? from;
+}
+
+export async function handleCustomerMessage(inbound: Inbound, phoneNumberId?: string) {
+  const shop = await resolveShop(phoneNumberId, inbound.from);
   if (!shop) return;
+  const m = { ...inbound, from: await storedPhone(shop, inbound.from) };
   const text = m.text?.body?.trim() ?? "";
   const pickedRow = m.interactive?.list_reply ?? m.interactive?.button_reply;
   // A redelivered message was already handled; answering again would repeat menus or re-save an address step.
@@ -75,13 +82,14 @@ export async function handleCustomerMessage(m: Inbound, phoneNumberId?: string) 
 
   // STOP: opt out of marketing in Shopify itself (the consent checked before every campaign and cart reminder).
   if (m.type === "text" && OPT_OUT.test(text)) {
-    await unsubscribeWhatsApp(shop, m.from);
+    // Our own record and queue first: they must hold even when Shopify can't be reached.
     await db.consentLog.create({ data: { shop, phone: m.from, event: "opt_out", source: "whatsapp_stop" } });
     await db.message.updateMany({
-      where: { shop, toPhone: m.from, status: "queued", OR: [{ type: { startsWith: "campaign:" } }, { type: { startsWith: "cart_" } }] },
-      data: { status: "cancelled" },
+      where: { shop, toPhone: m.from, status: "queued", OR: [{ type: { startsWith: "campaign:" } }, { type: { startsWith: "cart_" } }, { type: { startsWith: "rule:" }, pricingCategory: "marketing" }] },
+      data: { status: "cancelled", lastError: "Not sent: the customer opted out of WhatsApp marketing" },
     });
     await db.checkout.updateMany({ where: { shop, phone: m.from, status: "open" }, data: { status: "skipped" } });
+    await unsubscribeWhatsApp(shop, m.from).catch((e) => logJob("whatsapp_unsubscribe", false, `${shop}: ${(e as Error).message}`));
     await reply("You're unsubscribed. You won't get offers or cart reminders from us here. Order updates still arrive as usual.");
     return;
   }
@@ -112,7 +120,7 @@ export async function handleCustomerMessage(m: Inbound, phoneNumberId?: string) 
     if (!orderId?.startsWith("gid://shopify/Order/")) return;
     if (r.flow === "returns" && r.item && r.reason) {
       const ok = await requestReturn(shop, orderId, `gid://shopify/FulfillmentLineItem/${r.item}`, r.reason);
-      if (r.note) await addAddressRequest(shop, orderId, `Return note: ${r.note}`);
+      if (r.note) await addOrderRequest(shop, orderId, "return", r.note);
       return reply(ok ? "Your return request is in. The store will review it and message you here." : "Sorry, this item can't be returned from here. Our team will get back to you.");
     }
     if (r.flow === "address" && r.street && r.city) {
@@ -120,7 +128,7 @@ export async function handleCustomerMessage(m: Inbound, phoneNumberId?: string) 
       if (!order || order.cancelledAt || order.displayFulfillmentStatus !== "UNFULFILLED") return reply("This order has already moved on, so the address can't be changed now.");
       const ok = await updateShippingAddress(shop, orderId, r.street, r.city);
       if (ok) return reply(`Done. Order ${order.name} will now be delivered to: ${r.street}, ${r.city}.`);
-      await addAddressRequest(shop, orderId, `${r.street}, ${r.city}`);
+      await addOrderRequest(shop, orderId, "address", `${r.street}, ${r.city}`);
       return reply("Thanks! We've sent your new address to the store.");
     }
     return;
@@ -190,7 +198,7 @@ export async function handleCustomerMessage(m: Inbound, phoneNumberId?: string) 
     }
     const ok = await updateShippingAddress(shop, chat.orderId, chat.data, text);
     if (ok) return reply(`Done. Order ${order.name} will now be delivered to: ${chat.data}, ${text}.`);
-    await addAddressRequest(shop, chat.orderId, `${chat.data}, ${text}`);
+    await addOrderRequest(shop, chat.orderId, "address", `${chat.data}, ${text}`);
     return reply("Thanks! We've sent your new address to the store, and they'll update the order before it ships.");
   }
 

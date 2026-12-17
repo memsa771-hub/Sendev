@@ -28,8 +28,8 @@ export const PLAN_FEATURES: Record<PlanName, Feature[]> = {
 
 export const FEATURE_LABEL: Record<Feature, string> = {
   cart: "Abandoned cart recovery",
-  automations: "Automation rules (COD reminders, VIP tagging, custom rules)",
-  selfservice: "WhatsApp Flows (returns, address correction)",
+  automations: "Automation rules and COD reminders",
+  selfservice: "Customer self-service (returns, address changes, order again) and review requests",
   campaigns: "Broadcast campaigns",
   audit: "Compliance audit export",
   analytics: "Advanced Analytics (product and city, radar comparison)",
@@ -40,7 +40,7 @@ export const INCLUDED_EVERYWHERE = [
   "Official Meta Cloud API connection",
   "Automated order confirmation",
   "COD verification (Confirm / Cancel / Talk to agent, auto order tags)",
-  "WhatsApp opt-in checkbox at checkout",
+  "WhatsApp sign-up checkbox at checkout (Shopify Plus stores)",
   "Message log dashboard",
   "AI Command with a monthly allowance (unlimited with your own AI key)",
 ];

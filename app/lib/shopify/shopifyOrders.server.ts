@@ -19,7 +19,7 @@ export async function gql<T = Record<string, unknown>>(shop: string, query: stri
 }
 
 export function tagOrder(shop: string, orderId: string, tags: string[]) {
-  return gql(
+  return gql<{ tagsAdd: { userErrors: UserError[] } | null }>(
     shop,
     `#graphql
     mutation TagOrder($id: ID!, $tags: [String!]!) {
@@ -69,10 +69,18 @@ export async function getOrder(shop: string, id: string) {
   return d?.order ?? null;
 }
 
-/** Adds the customer's new address to the order note and tags the order, for staff to apply. */
-export async function addAddressRequest(shop: string, id: string, text: string) {
+const REQUESTS = {
+  address: { label: "WhatsApp address change", tag: "Address change" },
+  return: { label: "WhatsApp return note", tag: "Return note" },
+};
+
+/** Adds a customer's request (new address, or a note with a return) to the order note and tags the order, for staff. */
+export async function addOrderRequest(shop: string, id: string, kind: keyof typeof REQUESTS, text: string) {
+  const { label, tag } = REQUESTS[kind];
   const order = await getOrder(shop, id);
-  const note = [order?.note, `WhatsApp address change (${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC): ${text}`]
+  // Saving a note replaces the old one, so never write it without having read the current one.
+  if (!order) return;
+  const note = [order.note, `${label} (${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC): ${text}`]
     .filter(Boolean)
     .join("\n\n");
   await gql(
@@ -81,7 +89,7 @@ export async function addAddressRequest(shop: string, id: string, text: string) 
     mutation OrderNote($input: OrderInput!) { orderUpdate(input: $input) { userErrors { message } } }`,
     { input: { id, note } },
   );
-  await tagOrder(shop, id, ["Address change"]);
+  await tagOrder(shop, id, [tag]);
 }
 
 // ---- Customers / consent ----

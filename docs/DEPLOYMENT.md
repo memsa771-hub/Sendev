@@ -115,13 +115,15 @@ docker compose --profile prod up -d --build
 docker compose --profile prod logs -f app      # watch the start; Ctrl+C to leave
 ```
 
+If `deploy/Caddyfile` changed, also run `docker compose --profile prod up -d --force-recreate caddy`.
+
 Database migrations run automatically when the app container starts (`prisma migrate deploy`). If Shopify configuration changed in the release (scopes, webhooks, extension), also run `npm run deploy` from a developer machine.
 
 ---
 
 ## 8. Backups and restore
 
-The `backup` container writes `backups/sendev-YYYY-MM-DD.sql.gz` every day and keeps 14 days. Copy them off the server regularly (for example with `rsync` or object storage).
+The `backup` container writes `backups/sendev-YYYY-MM-DD.sql.gz` every day and keeps 14 days. A dump that fails is tried again after 10 minutes and never replaces a good one (`docker compose logs backup`). Copy them off the server regularly (for example with `rsync` or object storage).
 
 Manual backup:
 

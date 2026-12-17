@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
@@ -12,6 +12,7 @@ import { encrypt } from "../lib/core/crypto.server";
 import { getSettings, updateSettings } from "../lib/core/settings.server";
 import { normalizePhone } from "../lib/core/logic";
 import { val, useT } from "../components/admin";
+import { guarded } from "../components/live";
 import { Empty, PageHead, Section } from "../components/mfs";
 import { dayLabel } from "../components/ui";
 
@@ -82,6 +83,8 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<Result> =
     ? { kind: "answer", answer: r.answer, asOf: r.asOf }
     : { kind: "message", ok: false, message: r.error, needKey: r.needKey };
 };
+
+export const clientAction = ({ serverAction }: ClientActionFunctionArgs) => guarded(serverAction);
 
 /** **bold** inside a line, rendered as text (never as HTML). */
 function Inline({ text }: { text: string }) {
@@ -209,7 +212,7 @@ export default function AiCommand() {
       <Section heading="Your own API key" sub="Optional: no monthly limit" slot="aside">
         <s-stack gap="small">
           <s-password-field label="Claude, OpenAI or Gemini API key" value={key} placeholder={d.ownKey ? "Saved. Leave empty and save to remove" : "Paste your API key"} onInput={(e) => setKey(val(e))} />
-          <s-button loading={busy} onClick={() => { send("key", { key }); setKey(""); }}>
+          <s-button loading={busy} disabled={!key.trim() && !d.ownKey} onClick={() => { send("key", { key }); setKey(""); }}>
             {key || !d.ownKey ? "Save key" : "Remove key"}
           </s-button>
         </s-stack>
@@ -219,7 +222,7 @@ export default function AiCommand() {
         <Section heading="Weekly digest on WhatsApp" sub="A short summary of your week, sent to you" slot="aside">
           <s-stack gap="small">
             <s-text-field label="Your WhatsApp number" placeholder="+92 300 1234567" value={phone} onInput={(e) => setPhone(val(e))} />
-            <s-button loading={busy} onClick={() => send("phone", { phone })}>Save number</s-button>
+            <s-button loading={busy} disabled={phone === d.ownerPhone} onClick={() => send("phone", { phone })}>Save number</s-button>
           </s-stack>
         </Section>
       )}

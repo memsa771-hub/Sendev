@@ -27,7 +27,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     await setConfig(key, JSON.stringify(nums));
   }
   const days = Number(form.get("retention_days"));
-  if (!Number.isInteger(days) || days < 7 || days > 730) return { message: "Retention must be 7 to 730 days." };
+  if (!Number.isInteger(days) || days < 7 || days > 90) return { message: "Message content can be kept for 7 to 90 days (the privacy policy promises 90 at most)." };
   await setConfig("retention_days", String(days));
   await setConfig("reserve_capacity", form.get("reserve_capacity") === "on" ? "on" : "off");
   await audit(actor, "platform_config", null, `retention ${days}d`);
@@ -47,7 +47,7 @@ export default function OpsConfig() {
         <label className="field"><span className="label">Reminder wait options (hours)</span><input className="input" name="catalog_wait" defaultValue={d.catalog_wait} disabled={ro} /></label>
         <label className="field"><span className="label">Cart recovery default delays (three values, hours)</span><input className="input" name="catalog_cart_hours" defaultValue={d.catalog_cart_hours} disabled={ro} /></label>
         <label className="field"><span className="label">Automation rule wait options (hours, 0 = right away)</span><input className="input" name="catalog_rule_hours" defaultValue={d.catalog_rule_hours} disabled={ro} /></label>
-        <label className="field"><span className="label">Keep message content for (days)</span><input className="input" name="retention_days" type="number" min={7} max={730} defaultValue={d.retention_days} disabled={ro} /></label>
+        <label className="field"><span className="label">Keep message content for (days)</span><input className="input" name="retention_days" type="number" min={7} max={90} defaultValue={d.retention_days} disabled={ro} /></label>
         <label className="row"><input type="checkbox" name="reserve_capacity" defaultChecked={d.reserve_capacity === "on"} disabled={ro} /><span>Reserve sending capacity for orders and shipping updates during campaigns</span></label>
         <button className="btn primary" disabled={ro}>Save</button>
       </f.Form>

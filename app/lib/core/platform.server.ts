@@ -43,7 +43,8 @@ export function tracked(job: string, fn: () => Promise<unknown>) {
 
 /** Deletes old message content and job records, per the retention setting. */
 export async function runRetention(now = new Date()) {
-  const days = Number(await getConfig("retention_days", "90")) || 90;
+  // The privacy policy promises 90 days, so a longer setting never applies.
+  const days = Math.min(90, Number(await getConfig("retention_days", "90")) || 90);
   const before = new Date(now.getTime() - days * 86_400_000);
   await db.message.updateMany({ where: { createdAt: { lt: before }, params: { not: "[]" } }, data: { params: "[]" } });
   await db.chatMessage.updateMany({ where: { createdAt: { lt: before }, text: { not: "[removed]" } }, data: { text: "[removed]" } });

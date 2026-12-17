@@ -21,6 +21,25 @@ export async function getShopName(shop: string, admin: Admin): Promise<string> {
   return shop.replace(".myshopify.com", "");
 }
 
+const currencyCache = new Map<string, string>();
+
+/** The store's currency code, e.g. "PKR"; empty if Shopify can't be reached. */
+export async function getShopCurrency(shop: string, admin: Admin): Promise<string> {
+  const hit = currencyCache.get(shop);
+  if (hit) return hit;
+  try {
+    const res = await admin?.graphql(`#graphql
+      query ShopCurrency { shop { currencyCode } }`);
+    const json = (await res?.json()) as { data?: { shop?: { currencyCode?: string } } } | undefined;
+    const code = json?.data?.shop?.currencyCode;
+    if (code) currencyCache.set(shop, code);
+    return code ?? "";
+  } catch (e) {
+    console.error("[shop] currency lookup failed", e);
+    return "";
+  }
+}
+
 const tzCache = new Map<string, string>();
 
 /** The store's IANA time zone, e.g. "Asia/Karachi". Falls back to UTC. */

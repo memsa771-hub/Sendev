@@ -1,7 +1,9 @@
-import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import { useEffect } from "react";
+import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Link, useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
-import { useT } from "../components/admin";
+import { useT, useToast } from "../components/admin";
+import { guarded } from "../components/live";
 import { COLOR_SCHEMES, PageHead, Section } from "../components/mfs";
 import { getConnection } from "../lib/whatsapp/config.server";
 import { getSettings, updateSettings } from "../lib/core/settings.server";
@@ -34,10 +36,16 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   return { ok: true };
 };
 
+export const clientAction = ({ serverAction }: ClientActionFunctionArgs) => guarded(serverAction);
+
 export default function Settings() {
   const t = useT();
   const { items, support, scheme } = useLoaderData<typeof loader>();
   const f = useFetcher<typeof action>();
+  const toast = useToast();
+  useEffect(() => {
+    if (f.state === "idle" && f.data && "message" in f.data) toast(String(f.data.message), true);
+  }, [f.state, f.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const current = (f.formData?.get("scheme") as string | null) ?? scheme;
   return (
     <s-page heading={t("Settings")}>

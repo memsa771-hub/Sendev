@@ -40,22 +40,32 @@ export async function planStatus(shop: string, catalog?: Catalog): Promise<PlanS
   let start = b?.installedAt ?? new Date();
   let endsAt: Date | null = new Date(start.getTime() + cat.Free.days * DAY);
   let source: PlanSource = "trial";
-  const override = Boolean(s?.planOverride && s.planOverride in cat);
+  const bought = b?.planName && b.planName in cat && b.periodEnds ? { plan: b.planName as PlanName, endsAt: b.periodEnds } : null;
+  const boughtActive = Boolean(bought && bought.endsAt.getTime() > now);
+  const takeBought = () => {
+    plan = bought!.plan;
+    start = b!.purchasedAt ?? start;
+    endsAt = bought!.endsAt;
+    source = b!.status === "GRANT" ? "ops" : b!.status === "MANUAL" ? "manual" : "shopify";
+  };
+  // A permanent plan from support never hides a better plan the merchant pays for.
+  const override = Boolean(s?.planOverride && s.planOverride in cat)
+    && !(boughtActive && PLANS.indexOf(bought!.plan) > PLANS.indexOf(s!.planOverride as PlanName));
 
   if (override) {
     plan = s!.planOverride as PlanName;
     endsAt = null;
     source = "override";
-  } else if (b?.planName && b.planName in cat && b.periodEnds && b.periodEnds.getTime() > now) {
-    plan = b.planName as PlanName;
-    start = b.purchasedAt ?? start;
-    endsAt = b.periodEnds;
-    source = b.status === "GRANT" ? "ops" : b.status === "MANUAL" ? "manual" : "shopify";
+  } else if (boughtActive) {
+    takeBought();
   } else if (b?.isDevStore) {
     // Development stores get the top plan, so the whole app can be tested without a charge.
     plan = PLANS[PLANS.length - 1];
     endsAt = null;
     source = "dev";
+  } else if (bought && endsAt.getTime() <= now) {
+    // The plan ran out (and so has the free trial): keep its name, so the merchant sees which plan ended.
+    takeBought();
   }
   const info = cat[plan];
   const used = await db.message.count({ where: { shop, createdAt: { gte: start }, status: { in: ["sent", "delivered", "read", "queued", "processing"] } } });
@@ -72,7 +82,8 @@ export async function planStatus(shop: string, catalog?: Catalog): Promise<PlanS
     planLimit: info.messages,
     bonus,
     seats: s?.seatsOverride === -1 ? null : s?.seatsOverride ?? info.seats,
-    features: [...info.features, ...grants],
+    // Everything stays unlocked on a development store, also after testing the purchase of a smaller plan.
+    features: b?.isDevStore ? [...FEATURES] : [...info.features, ...grants],
     grants,
     devStore: Boolean(b?.isDevStore),
     override,
@@ -108,25 +119,50 @@ export async function sendingBlocked(shop: string): Promise<string | null> {
   return null;
 }
 
+/**
+ * The writes that start a plan period today. Buying the plan the shop is already on (renewing early, or because the
+ * messages ran out) adds to it: the paid days and messages that are left carry over. A different plan starts fresh.
+ */
+async function startPeriod(shop: string, plan: PlanName, days: number, status: string) {
+  const now = new Date();
+  const b = await db.billingPlan.findUnique({ where: { shop } });
+  const renewing = b?.planName === plan && b.periodEnds && b.periodEnds.getTime() > now.getTime();
+  const periodEnds = new Date((renewing ? b.periodEnds!.getTime() : now.getTime()) + days * DAY);
+  const cur = renewing ? await planStatus(shop) : null;
+  const left = cur && cur.plan === plan && cur.limit !== null ? Math.max(0, cur.limit - cur.used) : 0;
+  const data = { planName: plan, purchasedAt: now, periodEnds, status };
+  return [
+    db.billingPlan.upsert({ where: { shop }, create: { shop, ...data }, update: data }),
+    db.shopSettings.updateMany({ where: { shop }, data: { bonusMessages: left, bonusPeriodStart: now } }),
+  ];
+}
+
+/** Starts a plan that costs nothing because of a 100% discount. */
+export async function activateFree(shop: string, plan: PlanName, days: number) {
+  await db.$transaction(await startPeriod(shop, plan, days, "GRANT"));
+}
+
 /** Starts a new plan period when Shopify reports a paid one-time purchase we haven't seen before. */
 export async function activatePurchase(shop: string, purchase: { id: string; name: string; status: string; test?: boolean }) {
   const cat = await getPlanCatalog();
   if (purchase.status !== "ACTIVE" || !(purchase.name in cat)) return false;
   if (await db.planPurchase.findUnique({ where: { id: purchase.id } })) return false;
   const name = purchase.name as PlanName;
-  const now = new Date();
   // The price the merchant was shown when they clicked (discounts, sale or coupon), if we have it.
-  const quote = await db.planQuote.findFirst({ where: { shop, plan: name, createdAt: { gte: new Date(now.getTime() - 3 * DAY) } }, orderBy: { createdAt: "desc" } });
+  const quote = await db.planQuote.findFirst({ where: { shop, plan: name, createdAt: { gte: new Date(Date.now() - 3 * DAY) } }, orderBy: { createdAt: "desc" } });
   const amount = quote?.amount ?? cat[name].price;
-  await db.$transaction([
-    db.planPurchase.create({ data: { id: purchase.id, shop, plan: name, amount, test: Boolean(purchase.test) } }),
-    db.billingPlan.upsert({
-      where: { shop },
-      create: { shop, planName: name, purchasedAt: now, periodEnds: new Date(now.getTime() + cat[name].days * DAY), status: "ACTIVE" },
-      update: { planName: name, purchasedAt: now, periodEnds: new Date(now.getTime() + cat[name].days * DAY), status: "ACTIVE" },
-    }),
-    ...(quote?.coupon ? [db.coupon.updateMany({ where: { code: quote.coupon }, data: { uses: { increment: 1 } } }), db.shopSettings.updateMany({ where: { shop }, data: { coupon: null } })] : []),
-  ]);
+  const start = await startPeriod(shop, name, cat[name].days, "ACTIVE");
+  try {
+    await db.$transaction([
+      db.planPurchase.create({ data: { id: purchase.id, shop, plan: name, amount, test: Boolean(purchase.test) } }),
+      ...start,
+      ...(quote?.coupon ? [db.coupon.updateMany({ where: { code: quote.coupon }, data: { uses: { increment: 1 } } }), db.shopSettings.updateMany({ where: { shop }, data: { coupon: null } })] : []),
+    ]);
+  } catch (e) {
+    // The page and Shopify's webhook report the same purchase at the same moment: the other one recorded it.
+    if ((e as { code?: string })?.code === "P2002") return false;
+    throw e;
+  }
   await billingEvent({
     shop, type: "purchase", plan: name, amount, actor: "merchant",
     detail: `${purchase.test ? "Test charge. " : ""}${quote && quote.amount !== quote.basePrice ? `${usd(quote.basePrice)} less ${quote.source}${quote.coupon ? ` ${quote.coupon}` : ""}` : "Full price"}`,

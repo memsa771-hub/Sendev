@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
@@ -10,6 +10,7 @@ import { getShopName, getShopTimezone } from "../lib/shopify/shop.server";
 import { lockedPlan } from "../lib/billing/plans.server";
 import { formatWhen, parseTime12, todayIn, zonedTimeToUtc } from "../lib/core/time";
 import { Bubble, Phone, PhoneNote, openAdmin, useToast, val, useT, LockedBanner } from "../components/admin";
+import { guarded } from "../components/live";
 import { Icon, PageHead, RadioGroup, Section } from "../components/mfs";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -66,12 +67,14 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   throw redirect(`/app/campaigns/${c.id}?created=1`);
 };
 
+export const clientAction = ({ serverAction }: ClientActionFunctionArgs) => guarded(serverAction);
+
 export default function NewCampaign() {
   const t = useT();
   const { segments, templates, connected, storeName, storeLink, locked, timeZone, today } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const toast = useToast();
-  const [form, setForm] = useState({ name: "", segmentId: segments[0]?.id ?? "", template: templates[0]?.id ?? "", custom: [] as string[], when: "now", date: today, time: "10:00 AM" });
+  const [form, setForm] = useState({ name: "", segmentId: "", template: "", custom: [] as string[], when: "now", date: today, time: "10:00 AM" });
   const errors = fetcher.data?.errors ?? {};
   const tpl = templates.find((t) => t.id === form.template);
   const labels = tpl ? customLabels(tpl.vars) : [];
@@ -83,7 +86,9 @@ export default function NewCampaign() {
   const when = parsed && form.date ? formatWhen(zonedTimeToUtc(form.date, parsed.hour, parsed.minute, timeZone), timeZone) : null;
 
   useEffect(() => {
-    if (fetcher.state === "idle" && fetcher.data?.errors && Object.keys(fetcher.data.errors).length) toast("Fix the highlighted fields", true);
+    if (fetcher.state !== "idle" || !fetcher.data) return;
+    if ("message" in fetcher.data) toast(String(fetcher.data.message), true);
+    else if (Object.keys(fetcher.data.errors ?? {}).length) toast("Fix the highlighted fields", true);
   }, [fetcher.state, fetcher.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const submit = () =>
@@ -92,11 +97,16 @@ export default function NewCampaign() {
       { method: "post", encType: "application/json" },
     );
 
+  const segment = segments.find((s) => s.id === form.segmentId)?.name;
+  // Something is missing: submit anyway, so every field shows what it needs. Otherwise ask before messaging customers.
+  const complete = Boolean(form.name.trim() && segment && tpl && labels.every((_, i) => form.custom[i]?.trim()) && (form.when === "now" || when));
+  const start = () => (complete ? (document.getElementById("send-modal") as unknown as { showOverlay: () => void }).showOverlay() : submit());
+
   return (
     <s-page heading={t("Create campaign")}>
       <PageHead icon="megaphone" title={"Create campaign"} sub=<>Choose who gets it, what it says and when it goes out.</> back="/app/campaigns"
         actions={
-          <button type="button" className="ph-cta" disabled={busy || !!locked || !templates.length || !segments.length} onClick={submit}>
+          <button type="button" className="ph-cta" disabled={busy || !!locked || !templates.length || !segments.length} onClick={start}>
             <Icon name={form.when === "later" ? "gauge" : "megaphone"} size={16} />
             {busy ? "Working…" : form.when === "later" ? "Schedule campaign" : "Send campaign"}
           </button>
@@ -119,13 +129,14 @@ export default function NewCampaign() {
           <s-select label="Send to" value={form.segmentId} error={errors.segmentId} disabled={!segments.length}
             details="Only customers who signed up for WhatsApp offers receive it."
             onChange={(e) => setForm({ ...form, segmentId: val(e) })}>
+            <s-option value="">Choose a segment</s-option>
             {segments.map((s) => <s-option key={s.id} value={s.id}>{s.name}</s-option>)}
           </s-select>
           <s-select label="Message template" value={form.template} error={errors.template} disabled={!templates.length}
             details="Ready-made messages approved by WhatsApp. The customer's name and your store name are filled in for you."
             onChange={(e) => setForm({ ...form, template: val(e), custom: [] })}>
             {templates.length
-              ? templates.map((t) => <s-option key={t.id} value={t.id}>{t.title}</s-option>)
+              ? [<s-option key="" value="">Choose a template</s-option>, ...templates.map((t) => <s-option key={t.id} value={t.id}>{t.title}</s-option>)]
               : <s-option value="">No templates available yet</s-option>}
           </s-select>
           {labels.map((l, i) => (
@@ -158,6 +169,11 @@ export default function NewCampaign() {
           {tpl ? <Bubble buttons={tpl.buttons} footer={tpl.footer ?? undefined}>{previewText}</Bubble> : <PhoneNote>Pick a template to preview it.</PhoneNote>}
         </Phone>
       </Section>
+      <s-modal id="send-modal" heading={form.when === "later" ? "Schedule this campaign?" : "Send this campaign now?"}>
+        <s-paragraph>{`“${tpl?.title ?? ""}” goes to every customer in “${segment ?? ""}” who signed up for WhatsApp offers${form.when === "later" ? `, ${when}` : ", starting now"}. Meta charges your WhatsApp account for each delivered message.`}</s-paragraph>
+        <s-button slot="primary-action" variant="primary" commandFor="send-modal" command="--hide" onClick={submit}>{form.when === "later" ? "Schedule campaign" : "Send campaign"}</s-button>
+        <s-button slot="secondary-actions" commandFor="send-modal" command="--hide">Go back</s-button>
+      </s-modal>
       <Section heading="Billing" sub="Charged by Meta, not by this app" slot="aside">
         <s-paragraph>Meta bills Marketing messages per delivered message, on your WhatsApp Business account. Prices depend on the customer&apos;s country.</s-paragraph>
       </Section>

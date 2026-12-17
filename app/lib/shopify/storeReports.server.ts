@@ -20,7 +20,7 @@ type OrderRow = {
   lineItems: { nodes: { title: string; quantity: number }[] };
 };
 
-const MAX_PAGES = 20; // 5,000 orders
+const MAX_PAGES = 20; // the newest 5,000 orders
 
 /** "YYYY-MM-DD" for a moment, in the store's time zone. */
 const dayIn = (tz: string, d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
@@ -33,7 +33,7 @@ async function fetchOrders(admin: Admin, fromDay: string) {
     const res: Response = await admin.graphql(
       `#graphql
       query Report($q: String!, $after: String) {
-        orders(first: 250, query: $q, after: $after, sortKey: CREATED_AT) {
+        orders(first: 250, query: $q, after: $after, sortKey: CREATED_AT, reverse: true) {
           nodes {
             id createdAt test cancelledAt paymentGatewayNames returnStatus discountCodes
             currentTotalPriceSet { shopMoney { amount currencyCode } }
@@ -91,9 +91,7 @@ export async function storeReports(admin: Admin, shop: string, days: number) {
 
   const discounts = new Map<string, { orders: number; revenue: number }>();
   const products = new Map<string, number>();
-  const customers = new Map<string, { name: string; spent: number; orders: number }>();
-  let returning = 0;
-  let fresh = 0;
+  const customers = new Map<string, { name: string; spent: number; orders: number; ever: number }>();
   for (const o of current) {
     for (const code of o.discountCodes) {
       const d = discounts.get(code) ?? { orders: 0, revenue: 0 };
@@ -103,14 +101,16 @@ export async function storeReports(admin: Admin, shop: string, days: number) {
     }
     for (const l of o.lineItems.nodes) products.set(l.title, (products.get(l.title) ?? 0) + l.quantity);
     if (o.customer) {
-      if (Number(o.customer.numberOfOrders) > 1) returning++;
-      else fresh++;
-      const c = customers.get(o.customer.id) ?? { name: o.customer.displayName, spent: 0, orders: 0 };
+      const c = customers.get(o.customer.id) ?? { name: o.customer.displayName, spent: 0, orders: 0, ever: Number(o.customer.numberOfOrders) };
       c.spent += amount(o);
       c.orders++;
       customers.set(o.customer.id, c);
     }
   }
+
+  // Each customer counts once. Returning = they also ordered before this period; new = all their orders are in it.
+  const returning = [...customers.values()].filter((c) => c.ever > c.orders).length;
+  const fresh = customers.size - returning;
 
   // Top-3 product comparison on four 0-100 scores (higher is always better).
   const best = top(products, (q) => q, 10).map(([title, quantity]) => ({ title, quantity }));

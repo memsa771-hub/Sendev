@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData, useNavigate, useSearchParams } from "react-router";
 import type { Prisma } from "@prisma/client";
 import { authenticate } from "../shopify.server";
@@ -11,6 +11,7 @@ import { resendMessages } from "../lib/whatsapp/queue.server";
 import { describeMessages, messagesCsv } from "../lib/reports/logs.server";
 import { dateFilter, digits, messageWhere } from "../lib/reports/messageLog.server";
 import { useT, useToast } from "../components/admin";
+import { guarded } from "../components/live";
 import { Mfs, PageHead, WHATSAPP_TABS } from "../components/mfs";
 
 // Settings → WhatsApp → Marketing opt-ins: the consent audit trail, with a Watix-style filter bar.
@@ -18,7 +19,7 @@ import { Mfs, PageHead, WHATSAPP_TABS } from "../components/mfs";
 // Conversations with customers are in Inbox.
 const LOG_KEYS = ["range", "from", "to", "order", "receiver", "type", "status", "page"];
 const EVENTS: [string, string][] = [["", "Signed up or unsubscribed"], ["opt_in", "Signed up"], ["opt_out", "Unsubscribed"]];
-const SOURCES: [string, string][] = [["", "Where"], ["checkout", "Checkout checkbox"], ["whatsapp_stop", "Replied STOP on WhatsApp"], ["shopify", "Changed in Shopify"]];
+const SOURCES: [string, string][] = [["", "Where"], ["checkout", "Checkout checkbox"], ["whatsapp_stop", "Replied STOP on WhatsApp"]];
 const RANGES: [string, string][] = [["", "Date range"], ["today", "Today"], ["yesterday", "Yesterday"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["month", "This month"], ["custom", "Custom dates"]];
 const SOURCE_LABEL = Object.fromEntries(SOURCES.filter(([k]) => k));
 const PAGE = 50;
@@ -32,7 +33,7 @@ function optinWhere(shop: string, p: URLSearchParams, timeZone: string): Prisma.
   return {
     shop,
     ...(phone ? { phone: { contains: phone } } : {}),
-    ...(order ? { orderId: { endsWith: order } } : {}),
+    ...(order ? { orderName: { endsWith: order } } : {}),
     ...(event && EVENTS.some(([k]) => k === event) ? { event } : {}),
     ...(source && SOURCES.some(([k]) => k === source) ? { source } : {}),
     ...(createdAt ? { createdAt } : {}),
@@ -62,7 +63,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     db.consentLog.count({ where }),
   ]);
   return { ...base, total,
-    optins: rows.map((r) => ({ id: r.id, at: fmt(r.createdAt), phone: r.phone, event: r.event, source: SOURCE_LABEL[r.source] ?? r.source, order: r.orderId?.split("/").pop() ?? "", copy: r.copyShown })) };
+    optins: rows.map((r) => ({ id: r.id, at: fmt(r.createdAt), phone: r.phone, event: r.event, source: SOURCE_LABEL[r.source] ?? r.source, order: r.orderName ?? (r.orderId ? "Order" : ""), copy: r.copyShown })) };
 };
 
 const csvOf = (rows: unknown[][]) => rows.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
@@ -95,10 +96,12 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<ActionRes
     if (!(await hasFeature(shop, "audit"))) return { ok: false, message: `Sign-up export is on the ${await requiredPlan("audit")} plan` };
     const where = ids.length ? { shop, id: { in: ids } } : optinWhere(shop, p, timeZone);
     const rows = await db.consentLog.findMany({ where, orderBy: { createdAt: "asc" } });
-    return { ok: true, file: "whatsapp-offer-sign-ups.csv", csv: csvOf([["time", "phone", "customer_id", "event", "source", "channel", "source_url", "exact_copy_shown", "order_id"], ...rows.map((r) => [r.createdAt.toISOString(), r.phone, r.customerId, r.event, r.source, r.channel, r.sourceUrl, r.copyShown, r.orderId])]) };
+    return { ok: true, file: "whatsapp-offer-sign-ups.csv", csv: csvOf([["time", "phone", "customer_id", "event", "source", "channel", "source_url", "exact_copy_shown", "order", "order_id"], ...rows.map((r) => [r.createdAt.toISOString(), r.phone, r.customerId, r.event, r.source, r.channel, r.sourceUrl, r.copyShown, r.orderName, r.orderId])]) };
   }
   return { ok: false, message: "Unknown action" };
 };
+
+export const clientAction = ({ serverAction }: ClientActionFunctionArgs) => guarded(serverAction);
 
 const EMPTY_FORM = { range: "", from: "", to: "", order: "", phone: "", event: "", source: "" };
 
@@ -106,7 +109,7 @@ export default function Logs() {
   const t = useT();
   return (
     <s-page heading={t("WhatsApp")} inlineSize="large">
-      <PageHead icon="message" title={"WhatsApp"} sub={"Your connected number and who signed up for offers"} tabs={WHATSAPP_TABS} back="/app/settings" />
+      <PageHead icon="message" title={"WhatsApp"} sub={"The number your store sends from, and who signed up for offers"} tabs={WHATSAPP_TABS} back="/app/settings" />
       <s-link slot="breadcrumb-actions" href="/app/settings">Settings</s-link>
       <Mfs>
         <OptIns />
@@ -200,7 +203,7 @@ function OptIns() {
                 <td className="nowrap mono">+{r.phone}</td>
                 <td className="c"><span className={`pill ${r.event === "opt_in" ? "ok" : "no"}`}>{r.event === "opt_in" ? "Signed up" : "Unsubscribed"}</span></td>
                 <td>{r.source}</td>
-                <td className="c">{r.order ? `#${r.order}` : "—"}</td>
+                <td className="c">{r.order || "—"}</td>
                 <td className="copy" title={r.copy ?? ""}>{r.copy ?? "—"}</td>
               </tr>
             ))}

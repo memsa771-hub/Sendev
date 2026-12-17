@@ -53,12 +53,17 @@ export async function setSale(sale: Sale | null) {
 
 export const normalizeCode = (code: string) => code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
 
+/** Billing event text that marks a free code as used by a store. */
+export const usedCode = (code: string) => `Used code ${code}`;
+
 /** Why a coupon can't be used for this plan, or null if it can. */
-export async function couponProblem(code: string, plan?: PlanName) {
+export async function couponProblem(code: string, plan?: PlanName, shop?: string) {
   const c = await db.coupon.findUnique({ where: { code: normalizeCode(code) } });
   if (!c || !c.active) return "That code isn't valid.";
   if (c.expiresAt && c.expiresAt.getTime() < Date.now()) return "That code has expired.";
   if (c.maxUses !== null && c.uses >= c.maxUses) return "That code has been fully used.";
+  // A code that makes a plan free works once per store, or the store would never have to pay.
+  if (shop && c.percent >= 100 && (await db.billingEvent.count({ where: { shop, type: "coupon", detail: usedCode(c.code) } }))) return "Your store has already used that code.";
   const plans = JSON.parse(c.plans) as PlanName[];
   if (plan && plans.length && !plans.includes(plan)) return `That code doesn't apply to the ${plan} plan.`;
   return null;
@@ -78,7 +83,7 @@ export async function offerFor(shop: string, plan: PlanName, ctx?: { catalog?: C
   const options: { percent: number; source: Offer["source"]; coupon: string | null; label: string }[] = [];
   if (s?.discountPct && (!s.discountUntil || s.discountUntil.getTime() > Date.now())) options.push({ percent: s.discountPct, source: "shop", coupon: null, label: `${s.discountPct}% off for your store` });
   if (sale && (!sale.plans.length || sale.plans.includes(plan))) options.push({ percent: sale.percent, source: "sale", coupon: null, label: sale.label || `${sale.percent}% off` });
-  if (s?.coupon && !(await couponProblem(s.coupon, plan))) {
+  if (s?.coupon && !(await couponProblem(s.coupon, plan, shop))) {
     const c = await db.coupon.findUnique({ where: { code: s.coupon } });
     if (c) options.push({ percent: c.percent, source: "coupon", coupon: c.code, label: `Code ${c.code}: ${c.percent}% off` });
   }

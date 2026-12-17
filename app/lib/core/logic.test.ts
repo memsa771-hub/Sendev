@@ -16,13 +16,33 @@ import {
   discountCode,
   parseSelfServiceId,
   OPT_OUT,
+  phoneForms,
 } from "./logic.ts";
 
 const H = 3_600_000;
 const NOW = new Date("2026-11-06T12:00:00Z");
 const ago = (h: number) => new Date(NOW.getTime() - h * H);
 const policy = { retries: 1, retryWaitHours: 6, cancelAfterHours: 24 };
-const codMsg = { type: "cod_order_verification", status: "delivered", reply: null, remindersSent: 0, createdAt: ago(7), sentAt: ago(7) };
+const codMsg = { type: "cod_order_verification", status: "delivered", reply: null, remindersSent: 0, firstSentAt: null, createdAt: ago(7), sentAt: ago(7) };
+
+test("phoneForms: the two ways WhatsApp writes Mexican, Argentine and Brazilian mobiles", () => {
+  assert.deepEqual(phoneForms("923001234567"), ["923001234567"]);
+  for (const [a, b] of [["5215512345678", "525512345678"], ["5491112345678", "541112345678"], ["5511987654321", "551187654321"]]) {
+    assert.deepEqual(phoneForms(a), [a, b]);
+    assert.deepEqual(phoneForms(b), [b, a]);
+  }
+});
+
+test("OPT_OUT: plain stop requests only, never a question about an order", () => {
+  for (const s of ["STOP", " stop. ", "Stop all", "stop messages please", "opt out", "opt-out", "unsubscribe me"]) assert.ok(OPT_OUT.test(s), s);
+  for (const s of ["stop my order", "please don't stop", "stop order #1001", "when does it stop?"]) assert.ok(!OPT_OUT.test(s), s);
+});
+
+test("followUpAction: auto-cancel counts from the first send, not from a later reminder or the queue time", () => {
+  const p = { ...policy, retries: 0 };
+  assert.equal(followUpAction({ ...codMsg, createdAt: ago(40), firstSentAt: ago(10), sentAt: ago(10) }, p, NOW), null);
+  assert.equal(followUpAction({ ...codMsg, createdAt: ago(40), firstSentAt: ago(25), sentAt: ago(2) }, p, NOW), "give_up");
+});
 
 test("followUpAction: reminder after the wait, if retries are left", () => {
   assert.equal(followUpAction(codMsg, policy, NOW), "remind");

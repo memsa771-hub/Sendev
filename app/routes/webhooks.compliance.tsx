@@ -1,6 +1,6 @@
 // Mandatory GDPR webhooks: customers/data_request, customers/redact, shop/redact.
 import type { ActionFunctionArgs } from "react-router";
-import { authenticate } from "../shopify.server";
+import { verifiedWebhook } from "../shopify.server";
 import db from "../db.server";
 import { normalizePhone } from "../lib/core/logic";
 import { redactShop } from "../lib/core/redact.server";
@@ -11,60 +11,69 @@ type CustomerPayload = {
   orders_requested?: number[];
 };
 
+/**
+ * Everything stored about one customer. Their Shopify profile often has no phone (it was only typed on the order),
+ * so the numbers also come from the orders, carts, campaigns and sign-ups we hold for them.
+ */
+async function customerRecords(shop: string, p: CustomerPayload, orderNumbers: number[]) {
+  const orderIds = orderNumbers.map((id) => `gid://shopify/Order/${id}`);
+  const customerId = p.customer?.id ? `gid://shopify/Customer/${p.customer.id}` : null;
+  // Campaign messages keep the customer's id in orderId.
+  const ids = [...orderIds, ...(customerId ? [customerId] : [])];
+  const [messages, carts, consent] = await Promise.all([
+    db.message.findMany({ where: { shop, orderId: { in: ids } }, select: { toPhone: true } }),
+    customerId ? db.checkout.findMany({ where: { shop, customerId }, select: { phone: true } }) : [],
+    db.consentLog.findMany({ where: { shop, OR: [{ orderId: { in: orderIds } }, ...(customerId ? [{ customerId }] : [])] }, select: { phone: true } }),
+  ]);
+  const own = normalizePhone(p.customer?.phone);
+  const phones = [...new Set([own, ...messages.map((m) => m.toPhone), ...carts.map((c) => c.phone), ...consent.map((c) => c.phone)].filter((x): x is string => Boolean(x)))];
+  return {
+    orderIds,
+    phones,
+    message: { shop, OR: [{ orderId: { in: ids } }, { toPhone: { in: phones } }] },
+    cart: { shop, OR: [{ phone: { in: phones } }, ...(customerId ? [{ customerId }] : [])] },
+    byPhone: { shop, phone: { in: phones } },
+    consent: { shop, OR: [{ phone: { in: phones } }, { orderId: { in: orderIds } }, ...(customerId ? [{ customerId }] : [])] },
+  };
+}
+
 export const action = async ({ request }: ActionFunctionArgs) => {
-  const { shop, topic, payload } = await authenticate.webhook(request);
+  const { shop, topic, payload } = await verifiedWebhook(request);
   const p = payload as CustomerPayload;
 
   switch (topic) {
     case "CUSTOMERS_DATA_REQUEST": {
-      const orderIds = (p.orders_requested ?? []).map((id) => `gid://shopify/Order/${id}`);
-      const phone = normalizePhone(p.customer?.phone);
-      const [count, chats, consent] = await Promise.all([
-        db.message.count({ where: { shop, OR: [{ orderId: { in: orderIds } }, ...(phone ? [{ toPhone: phone }] : [])] } }),
-        phone ? db.chatMessage.count({ where: { shop, phone } }) : 0,
-        phone ? db.consentLog.count({ where: { shop, phone } }) : 0,
+      const r = await customerRecords(shop, p, p.orders_requested ?? []);
+      const [messages, carts, chats, consent] = await Promise.all([
+        db.message.findMany({ where: r.message }),
+        db.checkout.findMany({ where: r.cart }),
+        db.chatMessage.findMany({ where: r.byPhone }),
+        db.consentLog.findMany({ where: r.consent }),
       ]);
-      // The merchant must answer the customer; we log what we hold so support can export it.
-      console.log(`[gdpr] data request for ${shop}: ${count} messages, ${chats} chat messages, ${consent} consent records`);
-      const [messages, chatRows, consentRows] = await Promise.all([
-        db.message.findMany({ where: { shop, OR: [{ orderId: { in: orderIds } }, ...(phone ? [{ toPhone: phone }] : [])] } }),
-        phone ? db.chatMessage.findMany({ where: { shop, phone } }) : [],
-        phone ? db.consentLog.findMany({ where: { shop, phone } }) : [],
-      ]);
+      // The merchant must answer the customer; the export is kept so support can hand it over.
+      console.log(`[gdpr] data request for ${shop}: ${messages.length} messages, ${chats.length} chat messages, ${carts.length} carts, ${consent.length} consent records`);
       await db.dataExport.create({
-        data: { shop, kind: "customer_data_request", payload: JSON.stringify({ customer: p.customer, messages, chats: chatRows, consent: consentRows }) },
+        data: { shop, kind: "customer_data_request", payload: JSON.stringify({ customer: p.customer, phones: r.phones, messages, carts, chats, consent }) },
       });
       break;
     }
     case "CUSTOMERS_REDACT": {
-      const orderIds = (p.orders_to_redact ?? []).map((id) => `gid://shopify/Order/${id}`);
-      const phone = normalizePhone(p.customer?.phone);
-      const customerId = p.customer?.id ? `gid://shopify/Customer/${p.customer.id}` : null;
-      await db.message.deleteMany({
-        where: {
-          shop,
-          OR: [
-            { orderId: { in: orderIds } },
-            ...(phone ? [{ toPhone: phone }] : []),
-            ...(customerId ? [{ orderId: customerId }] : []), // campaign rows
-          ],
-        },
-      });
-      await db.checkout.deleteMany({
-        where: { shop, OR: [...(phone ? [{ phone }] : []), ...(customerId ? [{ customerId }] : [])] },
-      });
-      if (phone) {
-        await db.chat.deleteMany({ where: { shop, phone } });
-        await db.chatMessage.deleteMany({ where: { shop, phone } });
-        await db.consentLog.deleteMany({ where: { shop, phone } });
-      }
-      if (orderIds.length) await db.campaignOrder.deleteMany({ where: { shop, orderId: { in: orderIds } } });
+      const r = await customerRecords(shop, p, p.orders_to_redact ?? []);
+      await db.$transaction([
+        db.message.deleteMany({ where: r.message }),
+        db.checkout.deleteMany({ where: r.cart }),
+        db.chat.deleteMany({ where: r.byPhone }),
+        db.chatMessage.deleteMany({ where: r.byPhone }),
+        db.consentLog.deleteMany({ where: r.consent }),
+        db.campaignOrder.deleteMany({ where: { shop, orderId: { in: r.orderIds } } }),
+      ]);
       // Earlier data-request exports for this customer hold the same messages, chats and consent.
       const exports = await db.dataExport.findMany({ where: { shop, kind: "customer_data_request" }, select: { id: true, payload: true } });
       const theirs = exports.filter((x) => {
         try {
-          const c = (JSON.parse(x.payload) as { customer?: { id?: number; phone?: string | null } }).customer;
-          return (p.customer?.id && c?.id === p.customer.id) || (phone && normalizePhone(c?.phone) === phone);
+          const e = JSON.parse(x.payload) as { customer?: { id?: number; phone?: string | null }; phones?: string[] };
+          const phone = normalizePhone(e.customer?.phone);
+          return (p.customer?.id && e.customer?.id === p.customer.id) || [phone, ...(e.phones ?? [])].some((x) => x && r.phones.includes(x));
         } catch {
           return false;
         }

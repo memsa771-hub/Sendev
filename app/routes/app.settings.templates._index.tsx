@@ -1,21 +1,21 @@
 // Settings → Message templates. Read-only for merchants: the app's own messages are approved by our team,
 // and extra templates for campaigns and automations come from the admin template library.
 import { useEffect } from "react";
-import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { Link, useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import { getConnection, GRAPH_VERSION } from "../lib/whatsapp/config.server";
 import { approvedTemplateNames } from "../lib/whatsapp/metaTemplates";
-import { TEMPLATE_PURPOSE, type TemplateKey } from "../lib/whatsapp/templates";
-import { resolveTemplate } from "../lib/whatsapp/appTemplates.server";
+import { TEMPLATE_PURPOSE } from "../lib/whatsapp/templates";
+import { APP_MESSAGES, resolveTemplate } from "../lib/whatsapp/appTemplates.server";
 import { approvedTemplates } from "../lib/whatsapp/library.server";
 import { VAR_SOURCES } from "../lib/whatsapp/library";
 import { getSettings, updateSettings } from "../lib/core/settings.server";
 import { Badge, Empty, Kpi, Kpis, Mfs, PageHead, Section } from "../components/mfs";
+import { guarded } from "../components/live";
 import { useToast, val, useT } from "../components/admin";
 
 // The messages the app sends by itself (style variants are picked by "Message style").
-const APP_MESSAGES: TemplateKey[] = ["order_confirmation", "cod_order_verification", "order_shipped", "cart_reminder", "cart_reminder_discount", "review_request", "follow_up"];
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
@@ -50,6 +50,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   return { message: "Message style saved", error: false };
 };
 
+export const clientAction = ({ serverAction }: ClientActionFunctionArgs) => guarded(serverAction);
+
 export default function Templates() {
   const t = useT();
   const { connected, metaError, messageStyle, app, library } = useLoaderData<typeof loader>();
@@ -58,7 +60,7 @@ export default function Templates() {
   const ready = app.filter((a) => a.ready).length;
 
   useEffect(() => {
-    if (fetcher.state === "idle" && fetcher.data) toast(fetcher.data.message, fetcher.data.error);
+    if (fetcher.state === "idle" && fetcher.data) toast(fetcher.data.message, Boolean(fetcher.data.error));
   }, [fetcher.state, fetcher.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
@@ -76,7 +78,7 @@ export default function Templates() {
 
       <Mfs>
         <Kpis>
-          <Kpi hero label="App messages ready" value={`${ready} / ${app.length}`} meter={app.length ? (ready / app.length) * 100 : 0} detail="approved by WhatsApp" />
+          <Kpi hero goal label="App messages ready" value={`${ready} / ${app.length}`} meter={app.length ? (ready / app.length) * 100 : 0} detail="approved by WhatsApp" />
           <Kpi label="Templates you can use" value={String(library.length)} detail="in Campaigns and Automations" />
         </Kpis>
       </Mfs>

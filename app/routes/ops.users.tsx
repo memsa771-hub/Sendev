@@ -10,7 +10,9 @@ const ROLES = { full: "Full control", readonly: "Read-only", billing: "Billing o
 type Role = keyof typeof ROLES;
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { role, adminId } = await requireOps(request);
+  // Billing-only staff come here for one thing: changing their own password.
+  const { role, adminId } = await requireOps(request, false, true);
+  if (role === "billing") return { role, me: adminId, myIp: "", envAllowlist: [], allowlist: "", users: [] };
   const [users, saved] = await Promise.all([
     db.adminUser.findMany({ orderBy: { createdAt: "desc" }, select: { id: true, email: true, name: true, role: true, status: true, createdAt: true } }),
     db.platformConfig.findUnique({ where: { key: "ops_ip_allowlist" } }),
@@ -148,6 +150,18 @@ export default function OpsUsers() {
   const ip = useFetcher<typeof action>();
   const ro = d.role !== "full";
   const Msg = ({ r }: { r?: Result }) => (r?.error ? <div className="err">{r.error}</div> : r?.message ? <div className="toast-ok">{r.message}</div> : null);
+  const password = (
+    <pw.Form method="post" className="card pad stack" style={{ gap: 10 }}>
+      <div className="t">Change my password</div>
+      <input type="hidden" name="intent" value="my_password" />
+      <input className="input" name="current" type="password" placeholder="Current password" autoComplete="current-password" disabled={!d.me} aria-label="Current password" />
+      <input className="input" name="next" type="password" placeholder="New password (12+ characters)" autoComplete="new-password" disabled={!d.me} aria-label="New password" />
+      {!d.me && <div className="small faint">You signed in with a shared password, which is set in the server .env.</div>}
+      <Msg r={pw.data} />
+      <button className="btn" disabled={!d.me || pw.state !== "idle"}>Change password</button>
+    </pw.Form>
+  );
+  if (d.role === "billing") return <><PageHead title="My password" lede="Changing it signs out your other sessions." /><div style={{ maxWidth: 460 }}>{password}</div></>;
   return (
     <>
       <PageHead title="Admin accounts" lede="Each person signs in with email, password and an authenticator-app code. Every change here is in the audit log." />
@@ -185,15 +199,7 @@ export default function OpsUsers() {
             <Msg r={ip.data} />
             <button className="btn" disabled={ro || ip.state !== "idle"}>Save allowlist</button>
           </ip.Form>
-          <pw.Form method="post" className="card pad stack" style={{ gap: 10 }}>
-            <div className="t">Change my password</div>
-            <input type="hidden" name="intent" value="my_password" />
-            <input className="input" name="current" type="password" placeholder="Current password" autoComplete="current-password" disabled={!d.me} aria-label="Current password" />
-            <input className="input" name="next" type="password" placeholder="New password (12+ characters)" autoComplete="new-password" disabled={!d.me} aria-label="New password" />
-            {!d.me && <div className="small faint">You signed in with a shared password, which is set in the server .env.</div>}
-            <Msg r={pw.data} />
-            <button className="btn" disabled={!d.me || pw.state !== "idle"}>Change password</button>
-          </pw.Form>
+          {password}
         </div>
       </div>
     </>

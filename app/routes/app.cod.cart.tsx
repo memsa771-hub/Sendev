@@ -1,26 +1,28 @@
 import { useEffect } from "react";
-import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { getSettings, updateSettings } from "../lib/core/settings.server";
-import { getShopName } from "../lib/shopify/shop.server";
+import { getShopCurrency, getShopName } from "../lib/shopify/shop.server";
 import { TEMPLATES } from "../lib/whatsapp/templates";
 import { CART_DELAY_OPTIONS, cartHours, formatMoney } from "../lib/core/logic";
 import { getCatalog } from "../lib/core/platform.server";
 import { lockedPlan } from "../lib/billing/plans.server";
 import { Bubble, FormSaveBar, Phone, checked, fill, useDraft, useToast, val, useT, LockedBanner } from "../components/admin";
+import { guarded } from "../components/live";
 import { Kpi, Kpis, Mfs, ORDER_TABS, PageHead, Section, Toggle } from "../components/mfs";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
   const shop = session.shop;
   const since = new Date(Date.now() - 30 * 86_400_000);
-  const [s, storeName, month, defaults] = await Promise.all([
+  const [s, storeName, month, defaults, currency] = await Promise.all([
     getSettings(shop),
     getShopName(shop, admin),
     db.checkout.findMany({ where: { shop, abandonedAt: { gte: since } }, select: { status: true, total: true, currency: true, messagesSent: true } }),
     getCatalog("catalog_cart_hours"),
+    getShopCurrency(shop, admin),
   ]);
   const messaged = month.filter((c) => c.messagesSent > 0);
   const recovered = month.filter((c) => c.status === "recovered");
@@ -34,7 +36,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     locked: await lockedPlan(shop, "cart"),
     storeName,
     kpis: {
-      revenue: formatMoney(String(recovered.reduce((a, c) => a + c.total, 0)), month[0]?.currency ?? ""),
+      revenue: formatMoney(String(recovered.reduce((a, c) => a + c.total, 0)), month[0]?.currency ?? currency),
       rate: messaged.length ? Math.round((recovered.length / messaged.length) * 1000) / 10 : 0,
       abandoned: month.length,
       reachable: month.filter((c) => c.status !== "skipped").length,
@@ -68,6 +70,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   return { saved: true, error: null };
 };
 
+export const clientAction = ({ serverAction }: ClientActionFunctionArgs) => guarded(serverAction);
+
 const badPct = (v: string) => !/^\d+$/.test(v) || Number(v) < 1 || Number(v) > 90;
 
 const hoursLabel = (h: number) => (h % 24 === 0 && h >= 24 ? `${h / 24} day${h === 24 ? "" : "s"} (${h} hours)` : `${h} hour${h === 1 ? "" : "s"}`);
@@ -99,7 +103,7 @@ export default function Cart() {
     <s-page heading={t("Orders & COD")}>
       <PageHead icon="bag" title={"Orders & COD"} sub=<>Remind shoppers who left without paying, up to three times, with a link back to their cart.</> tabs={ORDER_TABS} />
       <FormSaveBar id="cart-save" open={dirty} saving={fetcher.state !== "idle"} onDiscard={discard}
-        onSave={() => !invalid && fetcher.submit(s, { method: "post", encType: "application/json" })} />
+        onSave={() => invalid ? toast(order ? "Discounts must be a whole number from 1 to 90." : "Each reminder must come after the one before it. Check the times, also of reminders that are off.", true) : fetcher.submit(s, { method: "post", encType: "application/json" })} />
 
       {locked && <LockedBanner feature="Abandoned cart recovery" plan={locked} />}
       <Mfs>
@@ -117,7 +121,7 @@ export default function Cart() {
               {i > 0 && <s-divider />}
               <Toggle label={`${st.title} · ${hoursLabel(Number(s[st.hours]))} after`} checked={st.on} details={st.text}
                 onChange={(e) => set({ [st.key]: checked(e) })} />
-              {st.on && (
+              {(st.on || !order) && (
                 <s-select label="Send after" value={s[st.hours]} error={!order && i > 0 && Number(s[st.hours]) <= Number(s[steps[i - 1].hours]) ? "Must be later than the reminder before it" : undefined}
                   onChange={(e) => set({ [st.hours]: val(e) })}>
                   {delays[i].options.map((h) => <s-option key={h} value={String(h)} selected={String(h) === s[st.hours]}>{hoursLabel(h)}</s-option>)}

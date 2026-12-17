@@ -4,11 +4,11 @@ import db from "../../db.server";
 import { unauthenticated } from "../../shopify.server";
 import { getConnection } from "../whatsapp/config.server";
 import { buildTemplateMessage, buttonPayload, cartDue, cartHours, discountCode, formatMoney, normalizePhone } from "../core/logic";
-import { enqueue, PRIORITY } from "../whatsapp/queue.server";
+import { enqueue, PRIORITY, processQueue } from "../whatsapp/queue.server";
 import { getSettings } from "../core/settings.server";
 import { getShopName } from "../shopify/shop.server";
 import { canMarket } from "../whatsapp/consent.server";
-import { getCatalog } from "../core/platform.server";
+import { getCatalog, logJob } from "../core/platform.server";
 import { lastInboundAt, sendChat, WINDOW_MS } from "../whatsapp/inbox.server";
 import { TEMPLATES } from "../whatsapp/templates";
 import { getPhoneInfo, sendMessage } from "../whatsapp/cloudApi.server";
@@ -20,22 +20,44 @@ import { createCustomerDiscount, recentAbandonedCheckouts, segmentMembersPage } 
 /** Discount (percent setting) and validity in hours for steps 2 and 3; step 1 has no code. */
 const STEP_CODE_HOURS = [0, 48, 2];
 
-
 async function installedShops() {
   const rows = await db.session.findMany({ where: { isOnline: false }, select: { shop: true }, distinct: ["shop"] });
   return rows.map((r) => r.shop);
 }
 
+/** Stores a job keeps failing for (e.g. a deleted store whose access token no longer works). */
+const failing = new Map<string, { fails: number; until: number }>();
+const REST_MS = 6 * 3_600_000;
+
+/**
+ * Runs a job for each store. One store's error never stops the others; after three failures in a row the store
+ * rests for six hours instead of being tried every few minutes. Errors are thrown together at the end, so the
+ * job shows as failed under Ops > Health.
+ */
+async function forEachShop(job: string, shops: string[], fn: (shop: string) => Promise<unknown>) {
+  const errors: string[] = [];
+  for (const shop of shops) {
+    const key = `${job}|${shop}`;
+    const f = failing.get(key);
+    if (f && f.until > Date.now()) continue;
+    try {
+      await fn(shop);
+      failing.delete(key);
+    } catch (e) {
+      const fails = (f?.fails ?? 0) + 1;
+      failing.set(key, { fails, until: fails >= 3 ? Date.now() + REST_MS : 0 });
+      // A thrown Response (Shopify refusing the store's token) has no message.
+      const text = e instanceof Response ? `Shopify answered ${e.status}` : String((e as Error)?.message ?? e);
+      errors.push(`${shop}: ${text}`);
+    }
+  }
+  if (errors.length) throw new Error(errors.join(" | "));
+}
+
 // ---------------- Cart recovery ----------------
 
 export async function runCartRecovery(now = new Date()) {
-  for (const shop of await installedShops()) {
-    try {
-      await cartRecoveryForShop(shop, now);
-    } catch (e) {
-      console.error(`[cart] ${shop}`, e);
-    }
-  }
+  await forEachShop("cart_recovery", await installedShops(), (shop) => cartRecoveryForShop(shop, now));
 }
 
 async function cartRecoveryForShop(shop: string, now: Date) {
@@ -48,8 +70,25 @@ async function cartRecoveryForShop(shop: string, now: Date) {
   const lookbackH = Math.max(96, hours[hours.length - 1] + 24);
   const checkouts = await recentAbandonedCheckouts(shop, new Date(now.getTime() - lookbackH * 3_600_000));
   let storeName: string | null = null;
+  const errors: string[] = [];
 
   for (const co of checkouts) {
+    try {
+      await oneCheckout(co);
+    } catch (e) {
+      // One broken checkout must not stop the store's other carts.
+      errors.push(`cart ${co.id.split("/").pop()}: ${(e as Error).message}`);
+    }
+  }
+
+  // Carts that dropped out of the window (the last reminder plus a day) without being bought.
+  await db.checkout.updateMany({
+    where: { shop, status: "open", abandonedAt: { lt: new Date(now.getTime() - (lookbackH + 24) * 3_600_000) } },
+    data: { status: "lost" },
+  });
+  if (errors.length) throw new Error(errors.slice(0, 3).join("; "));
+
+  async function oneCheckout(co: (typeof checkouts)[number]) {
     const phone = normalizePhone(co.customer?.defaultPhoneNumber?.phoneNumber);
     const reachable = Boolean(
       co.customer && phone && (await canMarket(shop, phone, co.customer.defaultPhoneNumber?.whatsAppMarketingConsent.state)),
@@ -71,49 +110,55 @@ async function cartRecoveryForShop(shop: string, now: Date) {
         // No WhatsApp marketing consent in Shopify = we never message this shopper.
         status: co.completedAt ? "completed" : reachable ? "open" : "skipped",
       },
-      update: { total: Number(total.amount), url: co.abandonedCheckoutUrl },
+      // The phone number and customer are often filled in after Shopify first reports the checkout.
+      update: {
+        total: Number(total.amount), url: co.abandonedCheckoutUrl,
+        ...(co.customer ? { customerId: co.customer.id, customerName: co.customer.firstName } : {}),
+        ...(phone ? { phone } : {}),
+      },
     });
 
-    if (row.status !== "open") continue;
+    // Skipped earlier (no number, or not signed up for offers) and reachable now.
+    if (row.status === "skipped" && reachable && !co.completedAt) {
+      row = await db.checkout.update({ where: { id: row.id }, data: { status: "open" } });
+    }
+    if (row.status !== "open") return;
     if (co.completedAt) {
+      // A reminder still waiting in the queue must not go out, and never reached the customer.
+      const { count } = await db.message.updateMany({ where: { shop, orderId: row.id, type: { startsWith: "cart_" }, status: "queued" }, data: { status: "cancelled", lastError: "Not sent: the customer placed an order" } });
+      const cancelled = count || (await db.message.count({ where: { shop, orderId: row.id, type: { startsWith: "cart_" }, status: "cancelled" } }));
       // Bought anyway: no more reminders. Credit the recovery only if we actually messaged them.
       await db.checkout.update({
         where: { id: row.id },
-        data: { status: row.messagesSent ? "recovered" : "completed", completedAt: new Date(co.completedAt) },
+        data: { status: row.messagesSent > cancelled ? "recovered" : "completed", completedAt: new Date(co.completedAt) },
       });
-      continue;
+      return;
     }
 
     // Consent can change mid-sequence (STOP, or unsubscribed in Shopify): re-check before every step.
     if (!reachable) {
       await db.checkout.update({ where: { id: row.id }, data: { status: "skipped" } });
-      continue;
+      return;
     }
 
     const due = cartDue(row, enabled, now, hours);
     if (due === "lost") {
       await db.checkout.update({ where: { id: row.id }, data: { status: "lost" } });
-      continue;
+      return;
     }
-    if (!due) continue;
+    if (!due) return;
 
     // Claim the step first so a slow tick can't send it twice.
     const claimed = await db.checkout.updateMany({
       where: { id: row.id, stepsDone: row.stepsDone },
       data: { stepsDone: due.step + 1 },
     });
-    if (claimed.count !== 1 || !due.send) continue;
+    if (claimed.count !== 1 || !due.send) return;
 
     storeName ??= await getShopName(shop, (await unauthenticated.admin(shop)).admin);
     row = { ...row, stepsDone: due.step + 1 };
     await sendCartStep(shop, row, due.step, storeName, s);
   }
-
-  // Carts that dropped out of the window without being bought.
-  await db.checkout.updateMany({
-    where: { shop, status: "open", abandonedAt: { lt: new Date(now.getTime() - 5 * 86_400_000) } },
-    data: { status: "lost" },
-  });
 }
 
 async function sendCartStep(
@@ -143,9 +188,16 @@ async function sendCartStep(
   const conn = await getConnection(shop);
   if (last && conn && Date.now() - last.getTime() < WINDOW_MS) {
     const key = code ? "cart_reminder_discount" : "cart_reminder";
-    await sendChat(shop, conn, row.phone!, TEMPLATES[key].body.replace(/\{\{(\d+)\}\}/g, (_, i) => params[Number(i) - 1] ?? ""));
-    await db.checkout.update({ where: { id: row.id }, data: { messagesSent: { increment: 1 }, ...(code ? { lastCode: code } : {}) } });
-    return;
+    const text = TEMPLATES[key].body.replace(/\{\{(\d+)\}\}/g, (_, i) => params[Number(i) - 1] ?? "");
+    const sent = await sendChat(shop, conn, row.phone!, text).then(() => true, (e) => {
+      // e.g. the 24 hours ran out a moment ago: send the approved template instead.
+      console.error(`[cart] ${shop} free message`, e);
+      return false;
+    });
+    if (sent) {
+      await db.checkout.update({ where: { id: row.id }, data: { messagesSent: { increment: 1 }, ...(code ? { lastCode: code } : {}) } });
+      return;
+    }
   }
 
   const msg = await enqueue({
@@ -158,6 +210,7 @@ async function sendCartStep(
     toPhone: row.phone!,
     customerName: name,
     params,
+    noHold: Boolean(code), // the code runs out soon, so it can't wait for a free window
   });
   if (msg) {
     await db.checkout.update({ where: { id: row.id }, data: { messagesSent: { increment: 1 }, ...(code ? { lastCode: code } : {}) } });
@@ -169,23 +222,27 @@ async function sendCartStep(
 export async function runCampaigns(now = new Date()) {
   const due = await db.campaign.findMany({ where: { status: "scheduled", sendAt: { lte: now } } });
   for (const c of due) {
-    const s = await getSettings(c.shop);
-    if (s.suspended || s.killCampaigns || !(await hasFeature(c.shop, "campaigns"))) continue; // stays scheduled until allowed again
-    // Protect the merchant's number: hold marketing while Meta rates its quality as low.
-    const conn = await getConnection(c.shop);
-    const quality = conn ? (await getPhoneInfo(conn))?.quality_rating : null;
-    if (quality === "RED") {
-      await db.campaign.update({ where: { id: c.id }, data: { sendAt: new Date(now.getTime() + 3_600_000), error: "Held 1h: WhatsApp quality rating is low" } });
-      continue;
-    }
-    const claimed = await db.campaign.updateMany({ where: { id: c.id, status: "scheduled" }, data: { status: "sending" } });
-    if (claimed.count !== 1) continue;
     try {
-      const recipients = await queueCampaign(c);
-      await db.campaign.update({ where: { id: c.id }, data: { status: "sent", recipients } });
+      const s = await getSettings(c.shop);
+      if (s.suspended || s.killCampaigns || !(await hasFeature(c.shop, "campaigns"))) continue; // stays scheduled until allowed again
+      // Protect the merchant's number: hold marketing while Meta rates its quality as low.
+      const conn = await getConnection(c.shop);
+      const quality = conn ? (await getPhoneInfo(conn))?.quality_rating : null;
+      if (quality === "RED") {
+        await db.campaign.update({ where: { id: c.id }, data: { sendAt: new Date(now.getTime() + 3_600_000), error: "Held 1h: WhatsApp quality rating is low" } });
+        continue;
+      }
+      const claimed = await db.campaign.updateMany({ where: { id: c.id, status: "scheduled" }, data: { status: "sending" } });
+      if (claimed.count !== 1) continue;
+      const { recipients, note } = await queueCampaign(c);
+      // "sending" is also the guard against a campaign cancelled meanwhile.
+      await db.campaign.updateMany({ where: { id: c.id, status: "sending" }, data: { status: "sent", recipients, error: note } });
+      processQueue().catch(() => {});
     } catch (e) {
       console.error(`[campaign] ${c.id}`, e);
-      await db.campaign.update({ where: { id: c.id }, data: { status: "failed", error: String((e as Error)?.message ?? e) } });
+      const error = e instanceof Response ? "Shopify didn't respond. Please create the campaign again." : String((e as Error)?.message ?? e);
+      await db.campaign.update({ where: { id: c.id }, data: { status: "failed", error } });
+      await logJob("campaign", false, `${c.shop}: ${error}`);
     }
   }
 }
@@ -201,18 +258,23 @@ async function queueCampaign(c: { id: string; shop: string; segmentId: string; l
   if (!tpl) throw new Error("This template is no longer available. Create the campaign again with a template from the list.");
   const custom = JSON.parse(c.customValues || "[]") as string[];
   const storeName = await getShopName(c.shop, (await unauthenticated.admin(c.shop)).admin);
-  const seen = new Set<string>();
+  // Continues a campaign that was interrupted (app restarted): customers already queued are not queued again.
+  const seen = new Set((await db.message.findMany({ where: { campaignId: c.id }, select: { toPhone: true } })).map((m) => m.toPhone));
+  let leftOut = false;
   let after: string | null = null;
   for (;;) {
     const page = await segmentMembersPage(c.shop, c.segmentId, after);
     if (!page) throw new Error("Could not read the segment from Shopify");
     const rows = [];
     for (const m of page.nodes) {
-      if (room <= 0) break;
       const phone = normalizePhone(m.defaultPhoneNumber?.phoneNumber);
       if (!phone || seen.has(phone)) continue;
       // Customers without WhatsApp marketing consent are left out automatically.
       if (!(await canMarket(c.shop, phone, m.defaultPhoneNumber?.whatsAppMarketingConsent.state))) continue;
+      if (room <= 0) {
+        leftOut = true;
+        break;
+      }
       seen.add(phone);
       room--;
       rows.push(
@@ -230,29 +292,34 @@ async function queueCampaign(c: { id: string; shop: string; segmentId: string; l
         },
       );
     }
-    if (rows.length) await db.message.createMany({ data: rows });
-    if (!page.pageInfo.hasNextPage || room <= 0) break;
+    if (rows.length) await db.message.createMany({ data: rows, skipDuplicates: true });
+    if (!page.pageInfo.hasNextPage || leftOut) break;
     after = page.pageInfo.endCursor;
   }
-  return seen.size;
+  return {
+    recipients: seen.size,
+    note: leftOut ? `Your ${plan.plan} plan's messages ran out, so this campaign went to the first ${seen.size} customers only.` : null,
+  };
 }
-
 
 // ---------------- Review requests, some days after shipping ----------------
 
 export async function runReviews(now = new Date()) {
-  const shops = await db.shopSettings.findMany({ where: { reviewEnabled: true, suspended: false, killConfirm: false } });
-  for (const s of shops) {
-    try {
-    if (!(await hasFeature(s.shop, "selfservice"))) continue;
+  const shops = await db.shopSettings.findMany({ where: { reviewEnabled: true, suspended: false, killCart: false } });
+  await forEachShop("review_requests", shops.map((s) => s.shop), async (shop) => {
+    const s = shops.find((x) => x.shop === shop)!;
+    if (!(await hasFeature(s.shop, "selfservice"))) return;
     const before = new Date(now.getTime() - s.reviewDelayDays * 86_400_000);
     // There is no delivery event (courier tracking was dropped), so the clock starts when the shipped message went out.
     const shipped = await db.message.findMany({
       where: { shop: s.shop, type: "order_shipped", status: { in: ["sent", "delivered", "read"] }, sentAt: { lte: before, gte: new Date(before.getTime() - 7 * 86_400_000) } },
-      take: 100,
+      orderBy: { sentAt: "asc" },
     });
+    const asked = new Set(
+      (await db.message.findMany({ where: { shop: s.shop, type: "review_request", orderId: { in: shipped.map((m) => m.orderId!).filter(Boolean) } }, select: { orderId: true } })).map((m) => m.orderId),
+    );
     for (const m of shipped) {
-      if (!m.orderId) continue;
+      if (!m.orderId || asked.has(m.orderId)) continue;
       await enqueue({
         shop: s.shop,
         orderId: m.orderId,
@@ -265,10 +332,7 @@ export async function runReviews(now = new Date()) {
         buttons: (id) => [buttonPayload("good", id), buttonPayload("bad", id)],
       });
     }
-    } catch (e) {
-      console.error(`[reviews] ${s.shop}`, e);
-    }
-  }
+  });
 }
 
 // ---------------- Weekly AI digest ----------------
@@ -276,38 +340,30 @@ export async function runReviews(now = new Date()) {
 export async function runDigests(now = new Date()) {
   if (now.getUTCDay() !== 1) return; // Mondays
   const { writeDigest } = await import("../ai/ai.server");
-  for (const shop of await installedShops()) {
-    try {
-      if (!(await hasFeature(shop, "ai"))) continue;
-      const s = await getSettings(shop);
-      if (s.suspended || s.killAi) continue;
-      const recent = await db.aiDigest.findFirst({ where: { shop, createdAt: { gte: new Date(now.getTime() - 5 * 86_400_000) } } });
-      if (recent) continue;
-      const admin = (await unauthenticated.admin(shop)).admin;
-      const text = await writeDigest(shop, admin);
-      if (!text) continue;
-      await db.aiDigest.create({ data: { shop, text } });
-      const conn = await getConnection(shop);
-      if (conn && s.ownerPhone) {
-        const storeName = await getShopName(shop, admin);
-        await sendMessage(conn, buildTemplateMessage(s.ownerPhone, "ai_digest", "en", [storeName, text.replace(/\s+/g, " ").slice(0, 900)], []));
-      }
-    } catch (e) {
-      console.error(`[digest] ${shop}`, e);
+  await forEachShop("ai_digest", await installedShops(), async (shop) => {
+    if (!(await hasFeature(shop, "ai"))) return;
+    const s = await getSettings(shop);
+    if (s.suspended || s.killAi) return;
+    const recent = await db.aiDigest.findFirst({ where: { shop, createdAt: { gte: new Date(now.getTime() - 5 * 86_400_000) } } });
+    if (recent) return;
+    const admin = (await unauthenticated.admin(shop)).admin;
+    const text = await writeDigest(shop, admin);
+    if (!text) return;
+    await db.aiDigest.create({ data: { shop, text } });
+    const conn = await getConnection(shop);
+    if (conn && s.ownerPhone) {
+      const storeName = await getShopName(shop, admin);
+      await sendMessage(conn, buildTemplateMessage(s.ownerPhone, "ai_digest", "en", [storeName, text.replace(/\s+/g, " ").slice(0, 900)], []));
     }
-  }
+  });
 }
 
 // ---------------- WhatsApp quality rating ----------------
 
 export async function runQualityPoll() {
-  for (const shop of await installedShops()) {
-    try {
+  await forEachShop("quality_poll", await installedShops(), async (shop) => {
       const conn = await getConnection(shop);
       const info = conn ? await getPhoneInfo(conn) : null;
       if (info?.quality_rating) await db.billingPlan.updateMany({ where: { shop }, data: { quality: info.quality_rating } });
-    } catch (e) {
-      console.error(`[quality] ${shop}`, e);
-    }
-  }
+  });
 }

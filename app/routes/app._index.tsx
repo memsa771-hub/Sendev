@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { accountIssue } from "../lib/whatsapp/accountHealth.server";
-import type { ActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
-import { Link, useFetcher, useLoaderData, useLocation, useNavigate, useRevalidator } from "react-router";
+import type { ActionFunctionArgs, ClientActionFunctionArgs, HeadersFunction, LoaderFunctionArgs } from "react-router";
+import { Link, useFetcher, useLoaderData, useLocation, useNavigate } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
@@ -9,15 +9,16 @@ import { GRAPH_VERSION, getConnection } from "../lib/whatsapp/config.server";
 import { getPhoneInfo, type PhoneInfo } from "../lib/whatsapp/cloudApi.server";
 import { formatMoney } from "../lib/core/logic";
 import { listTemplatesCached } from "../lib/whatsapp/metaTemplates";
-import { TEMPLATES } from "../lib/whatsapp/templates";
+import { APP_MESSAGES, resolveTemplate } from "../lib/whatsapp/appTemplates.server";
 import { getSettings } from "../lib/core/settings.server";
-import { getShopPlan, getShopTimezone } from "../lib/shopify/shop.server";
+import { getShopCurrency, getShopPlan, getShopTimezone } from "../lib/shopify/shop.server";
 import { loadMessageLog } from "../lib/reports/messageLog.server";
 import { planStatus } from "../lib/billing/plans.server";
 import { PLANS } from "../lib/billing/plans";
 import { openAdmin, useToast, useT } from "../components/admin";
 import { Card, Icon, Mfs, MoreLink, type BadgeTone } from "../components/mfs";
 import { MessageLog } from "../components/MessageLog";
+import { guarded, Reconnecting, useLive } from "../components/live";
 import { dayLabel } from "../components/ui";
 
 // Dashboard. Layout follows Shopify's app-home guidance (status → setup → metrics) and what COD/WhatsApp
@@ -28,7 +29,6 @@ const REACHED = ["sent", "delivered", "read"];
 const RANGES = [7, 30, 90];
 // Setup steps stored in ShopSettings.setupDone
 const STEP_COD = 2;
-const STEP_TEST = 3;
 const STEP_CHECKOUT = 4;
 const DAY = 86_400_000;
 
@@ -67,10 +67,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
 
   // --- What needs the merchant ---
-  const appTemplates = [...new Set(Object.values(TEMPLATES).map((t) => t.name))];
+  // The templates this store really sends with (its wording style, and the older name while a new one is in review).
+  const appTemplates = meta ? await Promise.all(APP_MESSAGES.map(async (key) => (await resolveTemplate(shop, key)).name)) : [];
   const templateState = (name: string) => meta?.find((t) => t.name === name)?.status ?? "MISSING";
   const rejected = meta ? appTemplates.filter((n) => ["REJECTED", "PAUSED", "DISABLED"].includes(templateState(n))) : [];
-  // --- One banner, only for something serious (Shopify: one banner at a time) ---
+  const coreApproved = !meta || appTemplates.slice(0, 2).every((n) => templateState(n) === "APPROVED");
+  // --- One banner, only for something that matters now (Shopify: one banner at a time) ---
   const usedPct = planInfo.limit ? (planInfo.used / planInfo.limit) * 100 : 0;
   const banner =
     // WhatsApp can't send at all (e.g. Meta billing): messages wait and go out once it is fixed.
@@ -79,7 +81,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       heading: "WhatsApp messages can't be sent right now",
       body: ownNumber
         ? `${issue.message} New messages are waiting and go out automatically once it's fixed. Failed ones can be sent again from the message log.`
-        : "WhatsApp reported a problem with the app's sending account. Our team has been alerted. New messages are waiting and go out automatically once it's fixed.",
+        : "WhatsApp reported a problem with Sendev's shared number. Our team has been alerted. New messages are waiting and go out automatically once it's fixed.",
       href: ownNumber ? "https://business.facebook.com/settings" : "/app/settings/whatsapp",
       cta: ownNumber ? "Open Meta Business Settings" : "View connection",
     }
@@ -87,27 +89,29 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     : rejected.length ? { tone: "critical", heading: `WhatsApp rejected ${rejected.length} message template${rejected.length === 1 ? "" : "s"}`, body: "Those messages can't be sent until WhatsApp approves a new version. Our team handles this; contact us if it lasts more than a day.", href: "/app/settings/templates", cta: "View templates" }
     : usedPct >= 80 && usedPct < 100 ? { tone: "warning", heading: `You've used ${Math.round(usedPct)}% of your ${planInfo.plan} plan's messages`, body: "When they run out, new messages stop until you choose a plan.", href: "/app/settings/plan", cta: "View plans" }
     : phone?.quality_rating === "YELLOW" ? { tone: "warning", heading: "Your WhatsApp quality rating is medium", body: "Fewer customers blocking or reporting your messages keeps it up.", href: "/app/settings/whatsapp", cta: "View connection" }
+    // New number: nothing for the merchant to do, so it's a note and not a setup step.
+    : !coreApproved ? { tone: "info", heading: "WhatsApp is checking your messages", body: "WhatsApp approves every message text before it can be sent, usually within minutes, sometimes a few hours. Messages for new orders wait and go out as soon as it's done.", href: "/app/settings/templates", cta: "View status" }
     : null;
 
-  // --- Setup guide: at most 5 steps, ticked automatically ---
+  // --- Setup guide: only steps the merchant can take, each saying what it is good for; ticked automatically ---
   const done = new Set(JSON.parse(settings.setupDone) as number[]);
-  const coreApproved = meta ? [TEMPLATES.order_confirmation.name, TEMPLATES.cod_order_verification.name].every((n) => templateState(n) === "APPROVED") : false;
   const steps = [
-    { key: "templates", title: "Wait for your messages to be approved", desc: "WhatsApp checks every message before it can be sent. Our team handles this; it usually takes a few minutes to a few hours.", done: coreApproved, href: "/app/settings/templates", cta: "View status" },
-    { key: "cod", title: "Choose how orders are confirmed", desc: "Turn on confirmations and pick what happens when a COD customer says no.", done: done.has(STEP_COD) || confirmations.length > 0, href: "/app/cod", cta: "Set up" },
-    { key: "test", title: "Send yourself a test message", desc: "Check that messages arrive on your phone.", done: done.has(STEP_TEST), href: "/app/settings/whatsapp#test", cta: "Send test" },
+    { key: "number", title: "Connect your own WhatsApp number", desc: "You send from Sendev's shared number now. With your own, customers see your store's name and replies come to your number.", done: ownNumber > 0, href: "/app/settings/whatsapp", cta: "Connect number" },
+    { key: "cod", title: "Choose how orders are confirmed", desc: "Cash-on-delivery customers confirm or cancel with one tap, so you don't ship orders nobody wants. Pick what happens when they cancel or don't answer.", done: done.has(STEP_COD), href: "/app/cod", cta: "Review" },
+    // The checkout checkbox needs Shopify Plus (development stores can try it too).
     ...(plan.plus || plan.dev
-      ? [{ key: "checkout", title: "Ask customers at checkout if they want WhatsApp offers", desc: "Add the “Send me offers on WhatsApp” checkbox in the checkout editor, so you can send cart reminders and campaigns.", done: done.has(STEP_CHECKOUT), href: "admin:/settings/checkout/editor", cta: "Open checkout editor" }]
+      ? [{ key: "checkout", title: "Ask customers at checkout if they want WhatsApp offers", desc: "Cart reminders and campaigns may only go to customers who agreed. Add the “Send me offers on WhatsApp” checkbox in the checkout editor.", done: done.has(STEP_CHECKOUT), href: "admin:/settings/checkout/editor", cta: "Open checkout editor" }]
       : []),
     ...(planInfo.devStore || planInfo.override
       ? []
-      : [{ key: "plan", title: "Choose a plan", desc: `You're on ${planInfo.plan}${planInfo.endsAt ? ` until ${dayLabel(planInfo.endsAt, true)}` : ""}. Pick a plan for more messages and features.`, done: planInfo.plan !== "Free", href: "/app/settings/plan", cta: "View plans" }]),
+      : [{ key: "plan", title: "Choose a plan", desc: `You're on ${planInfo.plan}${planInfo.endsAt ? ` until ${dayLabel(planInfo.endsAt, true)}` : ""}. When it ends or the messages run out, orders are no longer confirmed on WhatsApp.`, done: planInfo.plan !== "Free" && planInfo.active, href: "/app/settings/plan", cta: "View plans" }]),
   ];
 
   return {
     days,
     connected: !!conn,
     selfSignup: Boolean(process.env.META_EMBEDDED_CONFIG_ID && process.env.META_APP_ID),
+    sharedAvailable: Boolean(process.env.WHATSAPP_PHONE_NUMBER_ID && process.env.WHATSAPP_ACCESS_TOKEN),
     ownNumber: ownNumber > 0,
     phone,
     banner,
@@ -117,11 +121,12 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     kpis: {
       confirmed: nowConfirmed,
       change: prevConfirmed >= 10 ? Math.round(((nowConfirmed - prevConfirmed) / prevConfirmed) * 1000) / 10 : null,
+      decided,
       confirmRate: pct(count("confirm"), decided),
       breakdown: { confirm: count("confirm"), change: count("change"), cancel: count("cancel"), none: count("no_reply") },
       stopped,
       stoppedPct: pct(stopped, decided),
-      recovered: formatMoney(String(recovered.reduce((a, c) => a + c.total, 0)), recovered[0]?.currency ?? ""),
+      recovered: formatMoney(String(recovered.reduce((a, c) => a + c.total, 0)), recovered[0]?.currency ?? (await getShopCurrency(shop, admin))),
       recoveredCarts: recovered.length,
     },
     log,
@@ -145,6 +150,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   return { ok: false, message: "Unknown action" };
 };
 
+export const clientAction = ({ serverAction }: ClientActionFunctionArgs) => guarded(serverAction);
+
 const LIMITS: Record<string, string> = {
   TIER_250: "250 customers a day", TIER_1K: "1,000 customers a day", TIER_10K: "10,000 customers a day",
   TIER_100K: "100,000 customers a day", TIER_UNLIMITED: "No daily limit",
@@ -156,19 +163,21 @@ const CONNECT_STEPS: [string, string][] = [
   ["A phone number for WhatsApp", "It must not be active on the WhatsApp or WhatsApp Business phone app; remove it there first. Meta sends a code to it by SMS or call."],
   ["Your store's display name", "The name customers see on your messages. Meta reviews it, usually within a day."],
   ["A payment method in Meta", "Meta bills WhatsApp conversation fees to you directly, separately from this app's plan."],
-  ["Connect, then wait for approval", "Press Connect with Meta. Your messages are sent to WhatsApp for approval automatically, and go out once approved."],
+  ["Connect", "Press Connect with Meta. Your messages are sent to WhatsApp for approval automatically, and go out once approved."],
 ];
 
-const SHARED_STEPS: [string, string][] = [
-  ["Turn on WhatsApp", "Open WhatsApp settings and press Start sending. Messages go out from the app's verified business number."],
-  ["Pick your messages", "Turn on order confirmation, COD checks or cart reminders in Automations."],
-  ["Send yourself a test", "Use Send a test message to see a message arrive on your phone."],
+/** Without Meta's sign-up window: the merchant connects their own Meta app. */
+const OWN_APP_STEPS: [string, string][] = [
+  ["A Meta app with WhatsApp", "Create a Business app on Meta for Developers and add the WhatsApp product. It's free."],
+  ["Your phone number", "Add it in the Meta app. It must not be active in the WhatsApp phone app at the same time."],
+  ["A payment method and a permanent token", "Both in Meta Business Settings. Meta bills its WhatsApp message fees to you directly, separately from this app's plan."],
+  ["Copy four values into this app", "Phone number ID, WhatsApp Business Account ID, access token and App secret. We check them with Meta and set up the rest."],
 ];
 
-function ConnectCard({ selfSignup }: { selfSignup: boolean }) {
-  const steps = selfSignup ? CONNECT_STEPS : SHARED_STEPS;
+function ConnectCard({ selfSignup, shared }: { selfSignup: boolean; shared: boolean }) {
+  const steps = selfSignup ? CONNECT_STEPS : OWN_APP_STEPS;
   return (
-    <Card title="Connect your WhatsApp" sub={selfSignup ? "Takes about 10 minutes. Through Meta's official WhatsApp Cloud API, so your number is never at risk of a ban." : "Takes a minute. Through Meta's official WhatsApp Cloud API."}
+    <Card title="Connect your WhatsApp" sub={`${selfSignup ? "Takes about 10 minutes." : "Takes about 20 minutes the first time."} Through Meta's official WhatsApp Cloud API.`}
       action={<s-button variant="primary" href="/app/settings/whatsapp">Connect WhatsApp</s-button>}>
       {steps.map(([title, desc], i) => (
         <div className="stp" key={title}>
@@ -180,6 +189,7 @@ function ConnectCard({ selfSignup }: { selfSignup: boolean }) {
           <span />
         </div>
       ))}
+      {shared && <p className="small faint" style={{ padding: "0 20px 16px", margin: 0 }}>Not ready for this? You can start with Sendev&apos;s shared number and connect your own later.</p>}
     </Card>
   );
 }
@@ -193,7 +203,7 @@ const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2)
 function Hero({ ownNumber, phone, usage, days, onDays }: { ownNumber: boolean; phone: PhoneInfo | null; usage: Usage; days: number; onDays: (n: number) => void }) {
   const quality = phone?.quality_rating ? QUALITY[phone.quality_rating] : undefined;
   const pct = usage.limit ? Math.min(100, (usage.used / usage.limit) * 100) : null;
-  const live = !phone?.status || phone.status === "CONNECTED";
+  const live = Boolean(phone) && (!phone?.status || phone.status === "CONNECTED");
   const name = phone?.verified_name ?? "Your WhatsApp Business";
   return (
     <section className="wa-hero">
@@ -201,7 +211,7 @@ function Hero({ ownNumber, phone, usage, days, onDays }: { ownNumber: boolean; p
         <span className="wa-avatar lg" aria-hidden>{initials(name)}</span>
         <div className="wa-who">
           <div className="wa-name">{name}<span className="wa-verified" title="Official WhatsApp Cloud API"><Icon name="check" size={11} /></span></div>
-          <div className="wa-sub"><span className={`dot-live${live ? "" : " off"}`} />{live ? "online" : phone?.status?.toLowerCase() ?? "offline"} · <span className="mono">{phone?.display_phone_number ?? "no number"}</span> · {ownNumber ? "your own number" : "shared number"}</div>
+          <div className="wa-sub"><span className={`dot-live${live ? "" : " off"}`} />{live ? "online" : phone?.status?.toLowerCase().replace(/_/g, " ") ?? "Meta isn't responding right now"}{phone?.display_phone_number && <> · <span className="mono">{phone.display_phone_number}</span></>} · {ownNumber ? "your own number" : "shared number"}</div>
         </div>
         <div className="wa-actions">
           <div className="wa-seg" role="tablist" aria-label="Date range">
@@ -219,7 +229,7 @@ function Hero({ ownNumber, phone, usage, days, onDays }: { ownNumber: boolean; p
         <div className="bubble in">
           <div className="bubble-l"><Icon name="gauge" size={14} />Daily limit</div>
           <div className="bubble-v">{phone?.messaging_limit_tier ? LIMITS[phone.messaging_limit_tier] ?? phone.messaging_limit_tier : "—"}</div>
-          <div className="bubble-d">Set by Meta <span className="ts">✓✓</span></div>
+          <div className="bubble-d">Set by Meta; grows as your number is used <span className="ts">✓✓</span></div>
         </div>
         <div className="bubble out">
           <div className="bubble-l"><Icon name="wallet" size={14} />{`${usage.plan} plan`}</div>
@@ -260,19 +270,8 @@ function CodBar({ b }: { b: { confirm: number; change: number; cancel: number; n
   );
 }
 
-/** New messages, deliveries and customer replies show up without reloading (every 10 s, only while the tab is open). */
-function useAutoRefresh(ms = 10_000) {
-  const { revalidate, state } = useRevalidator();
-  useEffect(() => {
-    const t = setInterval(() => {
-      if (document.visibilityState === "visible" && state === "idle") revalidate();
-    }, ms);
-    return () => clearInterval(t);
-  }, [revalidate, state, ms]);
-}
-
 export default function Dashboard() {
-  useAutoRefresh();
+  const lost = useLive();
   const t = useT();
   const d = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
@@ -284,7 +283,7 @@ export default function Dashboard() {
   const range = `${d.days} days`;
 
   useEffect(() => {
-    if (fetcher.state === "idle" && fetcher.data?.ok && fetcher.data.message) toast(fetcher.data.message);
+    if (fetcher.state === "idle" && fetcher.data?.message) toast(fetcher.data.message, !fetcher.data.ok);
   }, [fetcher.state, fetcher.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const planCard = (
@@ -302,8 +301,9 @@ export default function Dashboard() {
   return (
     <s-page heading={t("Dashboard")} inlineSize="large">
 
+      {lost && <Reconnecting />}
       {d.banner && (
-        <s-banner tone={d.banner.tone as "critical"} heading={d.banner.heading}>
+        <s-banner tone={d.banner.tone as "critical" | "warning" | "info"} heading={d.banner.heading}>
           {d.banner.body}
           <s-button slot="secondary-actions" href={d.banner.href}>{d.banner.cta}</s-button>
         </s-banner>
@@ -312,7 +312,7 @@ export default function Dashboard() {
       <Mfs>
         {!d.connected ? (
           <div className="grid g2e">
-            <ConnectCard selfSignup={d.selfSignup} />
+            <ConnectCard selfSignup={d.selfSignup} shared={d.sharedAvailable} />
             {planCard}
           </div>
         ) : (
@@ -348,11 +348,11 @@ export default function Dashboard() {
               <Metric icon="check" label="Orders confirmed" value={d.kpis.confirmed.toLocaleString()} tone="yes">
                 {d.kpis.change == null ? `on WhatsApp in the last ${range}` : <><span className={`trend ${d.kpis.change >= 0 ? "up" : "down"}`}>{d.kpis.change >= 0 ? "▲" : "▼"} {Math.abs(d.kpis.change)}%</span> vs previous {range}</>}
               </Metric>
-              <Metric icon="percent" label="COD confirmation rate" value={`${d.kpis.confirmRate}%`}>
+              <Metric icon="percent" label="COD confirmation rate" value={d.kpis.decided ? `${d.kpis.confirmRate}%` : "—"}>
                 <CodBar b={d.kpis.breakdown} />
               </Metric>
               <Metric icon="shield" label="Unwanted orders stopped" value={d.kpis.stopped.toLocaleString()} tone="no">
-                {`${d.kpis.stoppedPct}% of answered COD orders, cancelled before shipping`}
+                {d.kpis.decided ? `${d.kpis.stoppedPct}% of answered COD orders, cancelled before shipping` : "COD orders cancelled before shipping"}
               </Metric>
               <Metric icon="cart" label="Cart revenue recovered" value={d.kpis.recovered} tone="info">
                 {`${d.kpis.recoveredCarts} cart${d.kpis.recoveredCarts === 1 ? "" : "s"} recovered`}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
-import { useFetcher, useLoaderData, useRevalidator } from "react-router";
+import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { WINDOW_MS, staffReply } from "../lib/whatsapp/inbox.server";
@@ -11,23 +11,25 @@ import { getSettings } from "../lib/core/settings.server";
 import { getConnection } from "../lib/whatsapp/config.server";
 import { sendMessage } from "../lib/whatsapp/cloudApi.server";
 import { buildTemplateMessage } from "../lib/core/logic";
-import { getShopName } from "../lib/shopify/shop.server";
+import { getShopName, getShopTimezone } from "../lib/shopify/shop.server";
 import { resolveTemplate } from "../lib/whatsapp/appTemplates.server";
 import { TEMPLATES } from "../lib/whatsapp/templates";
-import { When } from "../components/ui";
+import { guarded, Reconnecting, useLive } from "../components/live";
+import { formatDateTime } from "../lib/core/time";
 
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
-  const { session, sessionToken } = await authenticate.admin(request);
+  const { session, sessionToken, admin } = await authenticate.admin(request);
   const shop = session.shop;
   const phone = String(params.phone).replace(/\D/g, "");
   const me = sessionToken?.sub ? `Staff ${sessionToken.sub}` : "Team";
   const chat = await db.chat.findUnique({ where: { id: `${shop}:${phone}` } });
   const [thread, who, lastIn] = await Promise.all([
-    db.chatMessage.findMany({ where: { shop, phone }, orderBy: { createdAt: "asc" }, take: 300 }),
+    db.chatMessage.findMany({ where: { shop, phone }, orderBy: { createdAt: "desc" }, take: 300 }).then((rows) => rows.reverse()), // the latest 300, oldest first
     db.message.findFirst({ where: { shop, toPhone: phone }, orderBy: { createdAt: "desc" }, select: { customerName: true, orderName: true, orderId: true } }),
     db.chatMessage.findFirst({ where: { shop, phone, direction: "in" }, orderBy: { createdAt: "desc" } }),
   ]);
   if (!thread.length) throw new Response("Conversation not found", { status: 404 });
+  const timeZone = await getShopTimezone(shop, admin);
   const closesAt = lastIn ? lastIn.createdAt.getTime() + WINDOW_MS : 0;
   return {
     phone,
@@ -38,7 +40,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     assignedTo: chat?.assignedTo ?? null,
     open: closesAt > Date.now(),
     closesAt,
-    thread: thread.map((m) => ({ id: m.id, dir: m.direction, text: m.text, at: m.createdAt.toISOString(), author: m.author, status: m.status })),
+    thread: thread.map((m) => ({ id: m.id, dir: m.direction, text: m.text, at: formatDateTime(m.createdAt, timeZone), author: m.author, status: m.status })),
   };
 };
 
@@ -82,26 +84,26 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
   return staffReply(session.shop, String(params.phone).replace(/\D/g, ""), text.slice(0, 4096), author);
 };
 
+export const clientAction = ({ serverAction }: ClientActionFunctionArgs) => guarded(serverAction);
+
 
 export default function Conversation() {
   const d = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
-  const { revalidate } = useRevalidator();
+  const lost = useLive(5_000);
   const toast = useToast();
   const [text, setText] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const sending = fetcher.state !== "idle";
 
-  useEffect(() => {
-    const t = setInterval(revalidate, 10_000);
-    return () => clearInterval(t);
-  }, [revalidate]);
-  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [d.thread.length]);
+  const newest = d.thread[d.thread.length - 1]?.id;
+  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [newest]);
   useEffect(() => {
     if (fetcher.state !== "idle" || !fetcher.data) return;
     if (fetcher.data.ok) {
-      setText("");
-      if (fetcher.data.message !== "Sent") toast(fetcher.data.message);
+      // Assigning the chat also lands here: only a sent message empties the box.
+      if (fetcher.data.message === "Sent") setText("");
+      else toast(fetcher.data.message);
     }
     else toast(fetcher.data.message, true);
   }, [fetcher.state, fetcher.data]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -120,6 +122,7 @@ export default function Conversation() {
         </>} />
       <s-link slot="breadcrumb-actions" href="/app/inbox">Inbox</s-link>
 
+      {lost && <Reconnecting />}
       <div className="mfs">
         <section className="card wa-window">
           <div className="wa-window-h">
@@ -132,7 +135,7 @@ export default function Conversation() {
                 <p dir="auto">{m.text}</p>
                 <span className="wa-meta">
                   {m.dir === "out" && <span className="wa-by">{m.author ?? "Automatic"}</span>}
-                  <When at={m.at} />
+                  {m.at}
                   {m.dir === "out" && m.status && <span className={`wa-st${m.status === "read" ? " read" : ""}`}>{m.status === "failed" ? "!" : m.status === "sent" ? "✓" : "✓✓"}</span>}
                 </span>
               </div>

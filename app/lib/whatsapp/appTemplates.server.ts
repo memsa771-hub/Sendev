@@ -15,6 +15,9 @@ const PREVIOUS_NAME: Record<string, string> = {
   cod_confirm_order_concise: "cod_order_verification_concise",
 };
 
+/** The app's own messages a merchant's customers can get. */
+export const APP_MESSAGES: TemplateKey[] = ["order_confirmation", "cod_order_verification", "order_shipped", "cart_reminder", "cart_reminder_discount", "review_request", "follow_up"];
+
 /** The built-in name, or its previous name while the new one isn't approved yet. */
 async function builtIn(conn: Connection, name: string, language: string) {
   const previous = PREVIOUS_NAME[name];

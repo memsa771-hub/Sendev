@@ -80,21 +80,21 @@ export async function byMessageType(shop: string, days: number, offsetDays = 0) 
 export async function codOutcomes(shop: string, days: number, offsetDays = 0) {
   const rows = await db.message.findMany({
     where: { shop, type: "cod_order_verification", createdAt: range(days, offsetDays) },
-    select: { reply: true, createdAt: true, repliedAt: true, templateName: true },
+    select: { reply: true, status: true, createdAt: true, firstSentAt: true, repliedAt: true },
   });
   const count = (r: string | null) => rows.filter((m) => m.reply === r).length;
   // Rates are over COD orders with an outcome (confirmed, cancelled, change, no reply). Orders still waiting
   // for an answer aren't "not confirmed" yet; they are counted separately. Same definition as the Dashboard.
   const decided = rows.filter((m) => m.reply && m.reply !== "store_cancelled").length;
   const answered = rows.filter((m) => m.repliedAt && ["confirm", "cancel", "change"].includes(m.reply ?? ""));
-  const avg = answered.length ? answered.reduce((a, m) => a + (m.repliedAt!.getTime() - m.createdAt.getTime()), 0) / answered.length / 60_000 : 0;
+  const avg = answered.length ? answered.reduce((a, m) => a + (m.repliedAt!.getTime() - (m.firstSentAt ?? m.createdAt).getTime()), 0) / answered.length / 60_000 : 0;
   return {
     total: rows.length,
     confirmed: count("confirm"),
     cancelled: count("cancel"),
     changeRequested: count("change"),
     noReplyRtoRisk: count("no_reply"),
-    waiting: count(null),
+    waiting: rows.filter((m) => !m.reply && ["sent", "delivered", "read"].includes(m.status)).length,
     decided,
     confirmRate: pct(count("confirm"), decided),
     rtoRiskRate: pct(count("no_reply") + count("cancel"), decided),

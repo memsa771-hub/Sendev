@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import { getSettings, updateSettings } from "../lib/core/settings.server";
@@ -8,6 +8,7 @@ import { lockedPlan } from "../lib/billing/plans.server";
 import { getConnection } from "../lib/whatsapp/config.server";
 import { publishFlows } from "../lib/whatsapp/flows.server";
 import { Bubble, FormSaveBar, Phone, PhoneNote, checked, useDraft, useToast, val, useT } from "../components/admin";
+import { guarded } from "../components/live";
 import { Badge, PageHead, Section, Toggle } from "../components/mfs";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -21,23 +22,25 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const b = (await request.json()) as Record<string, unknown>;
   if (b.intent === "flows") {
     const conn = await getConnection(session.shop);
-    if (!conn) return { saved: false, message: "Connect WhatsApp first" };
+    if (!conn) return { ok: false, saved: false, message: "Connect WhatsApp first" };
     try {
       await publishFlows(session.shop, conn);
-      return { saved: false, message: "WhatsApp Flows are live" };
+      return { ok: true, saved: false, message: "WhatsApp Flows are live" };
     } catch (e) {
       const raw = (e as Error).message;
       // Meta refuses Flows until the WhatsApp account passes its checks; the chat menu keeps working meanwhile.
       const message = /integrity/i.test(raw)
         ? "WhatsApp doesn't allow Flows on this number yet (Meta's account checks aren't complete). Customers keep using the chat menu, which does the same things. Please try again later."
         : `WhatsApp couldn't publish the forms: ${raw}`;
-      return { saved: false, message };
+      return { ok: false, saved: false, message };
     }
   }
   await getSettings(session.shop);
   await updateSettings(session.shop, { ssReturns: Boolean(b.ssReturns), ssAddress: Boolean(b.ssAddress), ssReorder: Boolean(b.ssReorder) });
-  return { saved: true };
+  return { ok: true, saved: true };
 };
+
+export const clientAction = ({ serverAction }: ClientActionFunctionArgs) => guarded(serverAction);
 
 type Key = "ssReturns" | "ssAddress" | "ssReorder";
 const OPTIONS: [Key, string, string, string, string][] = [
@@ -62,12 +65,12 @@ export default function SelfService() {
   useEffect(() => {
     if (fetcher.state !== "idle" || !fetcher.data) return;
     if (fetcher.data.saved) toast("Self-service saved");
-    else if (fetcher.data.message) toast(fetcher.data.message, fetcher.data.message.startsWith("Meta") || fetcher.data.message.startsWith("Connect"));
+    else if (fetcher.data.message) toast(fetcher.data.message, !fetcher.data.ok);
   }, [fetcher.state, fetcher.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <s-page heading={t("Customer self-service")}>
-      <PageHead icon="user" title={"Customer self-service"} sub={"A WhatsApp menu customers use to track, return or change their orders."} back="/app/settings" />
+      <PageHead icon="user" title={"Customer self-service"} sub={"A WhatsApp menu to start a return, change an address or order again."} back="/app/settings" />
       <s-link slot="breadcrumb-actions" href="/app/settings">Settings</s-link>
       <FormSaveBar id="ss-save" open={dirty} saving={fetcher.state !== "idle"} onDiscard={discard}
         onSave={() => fetcher.submit(s, { method: "post", encType: "application/json" })} />

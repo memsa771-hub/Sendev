@@ -6,7 +6,7 @@ import { campaignStats } from "../lib/jobs/campaigns.server";
 import { LockedBanner, useT } from "../components/admin";
 import { Badge, type BadgeTone, Card, Empty, Icon, Kpi, Kpis, Mfs, PageHead } from "../components/mfs";
 import { lockedPlan } from "../lib/billing/plans.server";
-import { getShopTimezone } from "../lib/shopify/shop.server";
+import { getShopCurrency, getShopTimezone } from "../lib/shopify/shop.server";
 import { formatWhen } from "../lib/core/time";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -16,6 +16,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const stats = await campaignStats(session.shop, campaigns.map((c) => c.id));
   return {
     locked: await lockedPlan(session.shop, "campaigns"),
+    currency: await getShopCurrency(session.shop, admin),
     campaigns: campaigns.map((c) => ({
       id: c.id, revenue: c.revenue, name: c.name, segment: c.segmentName, status: c.status, when: formatWhen(c.sendAt, timeZone), recipients: c.recipients, ...stats(c.id),
     })),
@@ -28,7 +29,7 @@ const STATUS: Record<string, [BadgeTone, string]> = {
 
 export default function Campaigns() {
   const t = useT();
-  const { campaigns, locked } = useLoaderData<typeof loader>();
+  const { campaigns, locked, currency } = useLoaderData<typeof loader>();
   const navigate = useNavigate();
   const done = campaigns.filter((c) => c.status === "sent" || c.status === "sending");
   const sent = done.reduce((a, c) => a + c.sent, 0);
@@ -45,7 +46,7 @@ export default function Campaigns() {
             <Kpi hero label="Campaigns sent" value={done.length.toLocaleString()} detail={`${campaigns.filter((c) => c.status === "scheduled").length} scheduled`} />
             <Kpi label="Messages sent" value={sent.toLocaleString()} />
             <Kpi label="Read rate" value={sent ? `${Math.round((read / sent) * 1000) / 10}%` : "—"} detail={`${read.toLocaleString()} read`} />
-            <Kpi label="Attributed revenue" value={revenue ? revenue.toLocaleString() : "—"} detail="orders after a campaign" />
+            <Kpi label="Attributed revenue" value={revenue ? `${currency} ${revenue.toLocaleString()}` : "—"} detail="orders within 7 days after a campaign" />
           </Kpis>
         )}
         <Card title="All campaigns" sub="Newest first">
@@ -64,7 +65,7 @@ export default function Campaigns() {
                         <td><Badge tone={tone}>{label}</Badge></td>
                         <td className="r num">{c.status === "scheduled" ? "—" : c.sent.toLocaleString()}</td>
                         <td className="r num">{c.status === "scheduled" ? "—" : c.read.toLocaleString()}</td>
-                        <td className="r num">{c.revenue ? c.revenue.toLocaleString() : "—"}</td>
+                        <td className="r num">{c.revenue ? `${currency} ${c.revenue.toLocaleString()}` : "—"}</td>
                       </tr>
                     );
                   })}

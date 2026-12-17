@@ -2,6 +2,48 @@
 
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.3.0] — 2026-12-17
+
+Fixes from the third QA report (16 December 2026) and a full review of the app. Merchants now connect their own WhatsApp number first.
+
+### Added
+- **Connect your own Meta app.** Settings → WhatsApp takes the store's Phone number ID, WhatsApp Business Account ID, access token and App secret, checks them with Meta, registers the number and sets up the webhook. Replies are verified with the store's own App secret. "Connect with Meta" (Embedded Signup) is offered as well once it is configured.
+- **Thank-you reply** after a customer confirms can be switched off in Orders & COD.
+- **Pages update by themselves** when messages or replies arrive, and reconnect after a short outage instead of showing an error page.
+
+### Changed
+- **New stores choose their sender**: their own number, or Sendev's shared number as a quick start. Stores already on the shared number stay on it.
+- **Setup checklist** shows only steps the merchant can take and says what each is good for.
+- **"Developer" is now "API access (optional)"** and says what an API key is for.
+- **Same plan bought again** adds to the remaining days and messages. Changing plans asks for confirmation first.
+- **Delivery mode** is Normal or Cost-saving ("High" had no effect any more).
+- **Auto-cancel** counts from the first message the customer got, not from when it was queued.
+
+### Removed
+- **Send test message.** To try the app, place a test order with your own phone number.
+
+### Fixed
+- Uninstalling no longer removes the time left on a paid plan; a reinstall continues it.
+- Saved settings in dropdowns were shown as the first option after opening a page directly (for example "No reminders" while one reminder was set).
+- The dashboard said WhatsApp was still checking the messages although all were approved.
+- Late button taps (after a reminder, an auto-cancel or a cancellation in Shopify) get the right answer and never undo a shipped or cancelled order.
+- Tagging or cancelling an order is tried again when Shopify doesn't answer.
+- Cart reminders stop when the customer buys, changes phone number or replies STOP.
+- A campaign interrupted by a restart continues where it stopped, without sending twice.
+- Phone numbers from Mexico, Argentina and Brazil are matched in both ways WhatsApp writes them.
+- Uninstall and GDPR webhooks work after the store's access token has been revoked.
+- Money is shown in the store's currency; Inbox times in the store's time zone.
+- Offer sign-ups show the order number (#1001) instead of an internal ID.
+- Reports count returning customers and refunds correctly.
+
+### Operations
+- The admin console sees visitors' real addresses behind Cloudflare (allowlist and sign-in lockout). `OPS_TRUSTED_PROXIES` stays 1.
+- A failed database backup is retried and never replaces a good one. Container logs are limited in size; the app has a health check.
+- Message content is kept for 90 days at most, as the privacy policy says.
+
+### Database
+- Migration `20261217100000_own_number_and_fixes` adds columns for the above and fills them for existing messages. Runs automatically on start.
+
 ## [1.2.0] — 2026-12-14
 
 ### Removed

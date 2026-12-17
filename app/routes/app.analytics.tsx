@@ -3,7 +3,7 @@ import { useLoaderData, useNavigate } from "react-router";
 import { authenticate } from "../shopify.server";
 import { lockedPlan } from "../lib/billing/plans.server";
 import { byMessageType, campaignPerformance, cartRecovery, codOutcomes, dailyMessages, healthScores, messageFunnel, optIns, whatsappFunnel } from "../lib/reports/analytics.server";
-import { getShopTimezone } from "../lib/shopify/shop.server";
+import { getShopCurrency, getShopTimezone } from "../lib/shopify/shop.server";
 import { storeReports } from "../lib/shopify/storeReports.server";
 import { Empty as AdminEmpty, openAdmin, useT } from "../components/admin";
 import { Badge, Bars, Card, Empty, Kpi, Kpis, Mfs, MoreLink, PageHead, Section, StatList } from "../components/mfs";
@@ -26,7 +26,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const health = healthScores({ funnel, cod, cart, opt });
   const prevHealth = healthScores({ funnel: previous, cod: prevCod, cart: prevCart, opt: prevOpt });
   const store = ["sales", "customers", "products"].includes(tab) ? await storeReports(admin, shop, days) : null;
-  const revenueText = `${cart.currency} ${cart.revenueRecovered.toLocaleString()}`;
+  const revenueText = `${cart.currency || (await getShopCurrency(shop, admin))} ${cart.revenueRecovered.toLocaleString()}`;
   return { locked: false as const, tab, days, funnel, previous, cod, cart, opt, campaigns, types, prevTypes, store, revenueText, daily, steps, health, prevHealth };
 };
 
@@ -49,6 +49,7 @@ const short = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 
 
 /** "+12%" / "-4%" chip comparing with the previous period (higher is better unless `lowerIsBetter`). */
 function Delta({ now, before, lowerIsBetter = false, points = false }: { now: number; before: number; lowerIsBetter?: boolean; points?: boolean }) {
+  if (!points && !before && !now) return <span className="delta flat">no change</span>;
   if (!points && !before) return <span className="delta flat">new</span>;
   const diff = points ? Math.round((now - before) * 10) / 10 : Math.round(((now - before) / before) * 100);
   if (!diff) return <span className="delta flat">no change</span>;
@@ -57,7 +58,7 @@ function Delta({ now, before, lowerIsBetter = false, points = false }: { now: nu
 }
 
 const PRODUCT_AXES: [keyof Store["products"]["radar"][number]["scores"], string][] = [
-  ["sales", "Sales volume"], ["response", "COD replies"], ["cod", "COD share"], ["returns", "Kept (no return)"],
+  ["sales", "Sales volume"], ["response", "COD replies"], ["cod", "Paid on delivery (COD)"], ["returns", "Kept (no return)"],
 ];
 
 function StoreReport({ tab, store }: { tab: string; store: Store }) {
@@ -71,7 +72,7 @@ function StoreReport({ tab, store }: { tab: string; store: Store }) {
       <Badge tone="info">From Shopify orders</Badge>
       <span>{store.measure}</span><span className="sep">·</span><span>Days in {store.timezone}</span>
       {notes && <><span className="sep">·</span><span>{notes}</span></>}
-      {store.truncated && <><span className="sep">·</span><span className="bad">First 5,000 orders only</span></>}
+      {store.truncated && <><span className="sep">·</span><span className="bad">Newest 5,000 orders only</span></>}
       <span className="end"><MoreLink to="/app/settings/data">Report filters</MoreLink></span>
     </div>
   );
@@ -139,7 +140,7 @@ function StoreReport({ tab, store }: { tab: string; store: Store }) {
           <ul className="an-notes">
             <li><b>Sales volume</b>: units sold compared with your best seller (the best seller is 100).</li>
             <li><b>COD replies</b>: share of this product&apos;s COD orders where the customer answered the WhatsApp check (confirmed, cancelled or asked for an agent).</li>
-            <li><b>COD share</b>: share of this product&apos;s orders paid cash on delivery. Higher means more COD risk, not better or worse.</li>
+            <li><b>Paid on delivery (COD)</b>: share of this product&apos;s orders paid cash on delivery. Higher means more COD risk, not better or worse.</li>
             <li><b>Kept (no return)</b>: share of this product&apos;s orders that weren&apos;t returned.</li>
           </ul>
         </Card>
@@ -196,8 +197,8 @@ export default function Analytics() {
 
             <Kpis>
               <Kpi hero label="Messages sent" value={d.funnel.sent.toLocaleString()} detail={<><Delta now={d.funnel.sent} before={d.previous.sent} /> vs previous {d.days} days</>} />
-              <Kpi label="Delivered" value={`${d.funnel.deliveryRate}%`} detail={<><Delta now={d.funnel.deliveryRate} before={d.previous.deliveryRate} points /> was {d.previous.deliveryRate}%</>} />
-              <Kpi label="Read" value={`${d.funnel.readRate}%`} detail={<><Delta now={d.funnel.readRate} before={d.previous.readRate} points /> was {d.previous.readRate}%</>} />
+              <Kpi label="Delivered" value={`${d.funnel.deliveryRate}%`} detail={d.previous.sent && d.funnel.sent ? <><Delta now={d.funnel.deliveryRate} before={d.previous.deliveryRate} points /> was {d.previous.deliveryRate}%</> : "of messages sent"} />
+              <Kpi label="Read" value={`${d.funnel.readRate}%`} detail={d.previous.sent && d.funnel.sent ? <><Delta now={d.funnel.readRate} before={d.previous.readRate} points /> was {d.previous.readRate}%</> : "of messages sent"} />
               <Kpi label="Failed" value={d.funnel.failed.toLocaleString()} detail={<><Delta now={d.funnel.failed} before={d.previous.failed} lowerIsBetter /> {d.funnel.failed ? `${d.funnel.failedRate}% of messages` : ""}</>} />
             </Kpis>
 
@@ -273,7 +274,7 @@ export default function Analytics() {
               <Card title="Growth" sub="Cart recovery and offer sign-ups" pad>
                 <StatList rows={[
                   ["Revenue recovered", d.revenueText],
-                  ["Cart recovery rate", `${d.cart.recoveryRate}% (${d.cart.recovered} of ${d.cart.messaged})`],
+                  ["Cart recovery rate", `${d.cart.recoveryRate}% (${d.cart.recovered} of ${d.cart.messaged} carts we messaged)`],
                   ["Carts abandoned", d.cart.abandoned.toLocaleString()],
                   ["Signed up for WhatsApp offers", `${d.opt.optIns.toLocaleString()} · ${d.opt.optInRate}% of orders`],
                   ["Unsubscribed (replied STOP)", d.opt.optOuts.toLocaleString()],

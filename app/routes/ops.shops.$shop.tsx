@@ -12,11 +12,12 @@ import { getCatalog } from "../lib/core/platform.server";
 import { aiAllowance } from "../lib/ai/ai.server";
 import { revokeKey, rotateKey } from "../lib/core/apikeys.server";
 import { getSettings, updateSettings } from "../lib/core/settings.server";
+import { disconnectOwn } from "../lib/whatsapp/ownMeta.server";
 import { billingEvent } from "../lib/billing/pricing.server";
 
 const KILLS = [
   ["killConfirm", "Order confirmation & COD", "Includes shipping and delivered updates and COD reminders/auto-cancel"],
-  ["killCart", "Abandoned cart recovery", ""],
+  ["killCart", "Abandoned cart recovery", "Includes review requests"],
   ["killCampaigns", "Broadcast campaigns", "Scheduled campaigns wait until this is back on"],
   ["killAi", "AI Command", "Also stops the weekly digest"],
   ["killSelfService", "Self-service in WhatsApp", "Address change, returns and reorder replies"],
@@ -60,14 +61,14 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
     apiKey: apiKey ? { last4: apiKey.last4, webhookUrl: apiKey.webhookUrl ?? "" } : null,
     changes: changes.map((c) => ({ id: c.id, at: c.createdAt.toISOString(), who: c.actor ?? c.actorType, key: c.key, from: c.oldValue, to: c.newValue })),
     exports: exports.map((x) => ({ id: x.id, kind: x.kind, at: x.createdAt.toISOString() })),
-    hasOwnConnection: !!conn,
     installed: installed > 0,
     s: s && { suspended: s.suspended, killConfirm: s.killConfirm, killCart: s.killCart, killCampaigns: s.killCampaigns, killAi: s.killAi, killSelfService: s.killSelfService, customCart: s.cartStep1Hours !== null || s.cartStep2Hours !== null || s.cartStep3Hours !== null, retries: s.retries, retryWaitHours: s.retryWaitHours, cancelAfterHours: s.cancelAfterHours, updatedAt: s.updatedAt.toISOString() },
-    connection: conn ? `Own number ${conn.displayName ?? conn.phoneNumberId}` : "Shared test number from .env",
+    connection: conn ? `Own number ${conn.displayName ?? conn.phoneNumberId}` : s && !s.sharedOff ? "The app's shared number" : "Not connected",
+    canDisconnect: !!conn || Boolean(s && !s.sharedOff),
     recent: recent.map((m) => ({ id: m.id, at: m.createdAt.toISOString(), order: m.orderName, template: m.templateName, status: m.status, error: m.lastError })),
     failed: failed.map((f) => ({ reason: f.lastError ?? "Unknown", count: f._count })),
     audit: auditRows.map((a) => ({ id: a.id, at: a.createdAt.toISOString(), actor: a.actor, action: a.action, detail: a.detail })),
-    consent: consent.map((c) => ({ id: c.id, at: c.createdAt.toISOString(), phone: c.phone, event: c.event, source: c.source, order: c.orderId })),
+    consent: consent.map((c) => ({ id: c.id, at: c.createdAt.toISOString(), phone: c.phone, event: c.event, source: c.source, order: c.orderName ?? c.orderId })),
   };
 };
 
@@ -115,7 +116,7 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     return { message: "Webhook saved." };
   }
   if (intent === "disconnect") {
-    await db.wabaConnection.deleteMany({ where: { shop } });
+    await disconnectOwn(shop);
     // Same as the merchant's own Disconnect: no silent fallback to the shared number.
     await updateSettings(shop, { sharedOff: true }, { type: "admin", id: actor });
     await audit(actor, "waba_disconnect", shop);
@@ -239,7 +240,7 @@ export default function OpsShop() {
             <div className="card pad stack" style={{ gap: 10 }}>
               <div className="t">Queue</div>
               <button className="btn" disabled={ro} onClick={() => post({ intent: "flush" })}>Clear this shop&apos;s queue now</button>
-              <div className="small faint">Merchant settings: {d.s.retries} reminder(s) every {d.s.retryWaitHours}h, auto-cancel {d.s.cancelAfterHours ? `after ${d.s.cancelAfterHours}h` : "off"}. Last changed <When at={d.s.updatedAt} />.</div>
+              <div className="small faint">Merchant settings: {d.s.retries} reminder{d.s.retries === 1 ? "" : "s"} every {d.s.retryWaitHours}h, auto-cancel {d.s.cancelAfterHours ? `after ${d.s.cancelAfterHours}h` : "off"}. Last changed <When at={d.s.updatedAt} />.</div>
             </div>
           </div>
         </div>
@@ -251,7 +252,7 @@ export default function OpsShop() {
           <div className="small faint">{d.plan} plan{d.planEnds ? <>, ends <When at={d.planEnds} date /></> : ", no end date"}. AI Command: {d.aiOwnKey ? `own ${d.aiOwnKey} key (no limit)` : `${d.aiMonth.used.toLocaleString("en-US")} of ${d.aiMonth.limit === null ? "unlimited" : d.aiMonth.limit.toLocaleString("en-US")} tokens this month`}.</div>
           <div><Link className="btn primary" to={`/ops/shops/${encodeURIComponent(d.shop)}/billing`}>Plan &amp; billing: change plan, limits, discount →</Link></div>
           <div className="row" style={{ flexWrap: "wrap" }}>
-            <button className="btn" disabled={ro || !d.hasOwnConnection} onClick={() => confirm("Remove this shop's WhatsApp connection?") && post({ intent: "disconnect" })}>Disconnect WhatsApp</button>
+            <button className="btn" disabled={ro || !d.canDisconnect} onClick={() => confirm("Remove this shop's WhatsApp connection?") && post({ intent: "disconnect" })}>Disconnect WhatsApp</button>
             <button className="btn" disabled={ro || !d.failed7d} onClick={() => confirm(`Send the ${d.failed7d} failed message(s) from the last 7 days again?`) && post({ intent: "resend_failed" })}>Resend failed ({d.failed7d})</button>
             {/* Exports hold customer data: full-access admins only (the server checks too). */}
             {([["", "Export shop data"], ["?format=consent", "Opt-in records (CSV)"], ["?format=audit", "Audit trail (CSV)"]] as const).map(([q, label]) =>

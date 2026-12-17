@@ -1,45 +1,42 @@
-import { useEffect } from "react";
 import type { LoaderFunctionArgs } from "react-router";
-import { Link, useLoaderData, useNavigate, useRevalidator } from "react-router";
+import { Link, useLoaderData, useNavigate } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { listConversations } from "../lib/whatsapp/conversations.server";
 import { useT } from "../components/admin";
 import { Avatar, Empty, Mfs, PageHead } from "../components/mfs";
-import { When } from "../components/ui";
+import { Reconnecting, useLive } from "../components/live";
+import { formatWhen } from "../lib/core/time";
+import { getShopTimezone } from "../lib/shopify/shop.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
-  const { session, sessionToken } = await authenticate.admin(request);
+  const { session, sessionToken, admin } = await authenticate.admin(request);
   const me = sessionToken?.sub ? `Staff ${sessionToken.sub}` : "Team";
   const mine = new URL(request.url).searchParams.has("mine");
-  const all = await listConversations(session.shop);
+  const [all, timeZone] = await Promise.all([listConversations(session.shop), getShopTimezone(session.shop, admin)]);
   const chats = await db.chat.findMany({ where: { shop: session.shop, assignedTo: { not: null } }, select: { phone: true, assignedTo: true } });
   const owner = (p: string) => chats.find((c) => c.phone === p)?.assignedTo ?? null;
-  return { mine, conversations: all.map((c) => ({ ...c, owner: owner(c.phone) === me ? "You" : owner(c.phone) })).filter((c) => !mine || c.owner === "You") };
+  return { mine, conversations: all.map((c) => ({ ...c, at: formatWhen(c.at, timeZone), owner: owner(c.phone) === me ? "You" : owner(c.phone) })).filter((c) => !mine || c.owner === "You") };
 };
 
 
 export default function Inbox() {
   const t = useT();
   const { conversations, mine } = useLoaderData<typeof loader>();
-  const { revalidate } = useRevalidator();
+  const lost = useLive(); // new customer messages appear without reloading
   const navigate = useNavigate();
   const waiting = conversations.filter((c) => c.waiting).length;
-
-  useEffect(() => {
-    const t = setInterval(revalidate, 15_000); // new customer messages appear without reloading
-    return () => clearInterval(t);
-  }, [revalidate]);
 
   return (
     <s-page heading={t("Inbox")} inlineSize="large">
       <PageHead icon="inbox" title={"Inbox"} sub={"Customer conversations on WhatsApp. You can reply for 24 hours after their last message."} />
+      {lost && <Reconnecting />}
       <Mfs>
         <section className="card">
           <div className="card-h">
             <div>
               <h2 className="t">{waiting ? `${waiting} waiting for a reply` : "You're all caught up"}</h2>
-              <p className="st">{`${conversations.length} conversation${conversations.length === 1 ? "" : "s"} · updates every 15 seconds`}</p>
+              <p className="st">{`${conversations.length} conversation${conversations.length === 1 ? "" : "s"} · updates by itself`}</p>
             </div>
             <div className="seg" role="tablist" aria-label="Show">
               <button type="button" role="tab" aria-selected={!mine} className={mine ? "" : "on"} onClick={() => navigate("/app/inbox")}>All</button>
@@ -61,7 +58,7 @@ export default function Inbox() {
                       <span className="wa-prev"><span className="wa-txt">{c.preview}</span></span>
                     </span>
                     <span className="wa-side">
-                      <span className={`wa-time${c.waiting ? " hot" : ""}`}><When at={c.at} /></span>
+                      <span className={`wa-time${c.waiting ? " hot" : ""}`}>{c.at}</span>
                       {c.waiting
                         ? <span className="wa-unread">{c.waitingMinutes < 60 ? `${c.waitingMinutes} min` : `${Math.round(c.waitingMinutes / 60)} h`}</span>
                         : <span className="wa-done">Replied</span>}

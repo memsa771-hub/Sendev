@@ -16,7 +16,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const settings = await getSettings(shop);
 
   // Opt-in from the checkout checkbox is recorded even if confirmations are off.
-  if (order.optIn && order.phone) await recordCheckoutOptIn(shop, order.phone, order.customerId, order.orderId, order.optInCopy);
+  if (order.optIn && order.phone) await recordCheckoutOptIn(shop, order.phone, order.customerId, order.orderId, order.orderName, order.optInCopy);
+
+  // They ordered: a cart reminder still waiting to go out would only annoy them.
+  if (order.phone) {
+    await db.message.updateMany({ where: { shop, toPhone: order.phone, status: "queued", type: { startsWith: "cart_" } }, data: { status: "cancelled", lastError: "Not sent: the customer placed an order" } });
+  }
 
   // Sales that follow a campaign within 7 days count towards that campaign.
   const amount = Number((payload as { current_total_price?: string }).current_total_price ?? 0);
@@ -69,7 +74,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     customerName: order.customerName,
     params,
     template,
-    vip,
     city: order.city,
     ...(cod
       ? { buttons: (id: string) => [buttonPayload("confirm", id), buttonPayload("cancel", id), buttonPayload("change", id)] }

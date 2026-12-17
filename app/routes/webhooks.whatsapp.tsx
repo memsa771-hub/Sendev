@@ -1,13 +1,15 @@
 // Meta (WhatsApp Cloud API) webhook: delivery statuses, customer replies and template review results.
-// Configure in Meta: Callback URL = <app url>/webhooks/whatsapp, Verify token = WHATSAPP_WEBHOOK_VERIFY_TOKEN,
-// and subscribe to the "messages" and "message_template_status_update" fields.
+// The app points Meta here by itself: its own Meta app at start-up (metaWebhook.server.ts), and a merchant's own
+// Meta app when they connect it (ownMeta.server.ts).
 import { clearAccountIssue, isAccountError, recordAccountIssue } from "../lib/whatsapp/accountHealth.server";
 import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import db from "../db.server";
-import { META_APP_SECRET, WEBHOOK_VERIFY_TOKEN, getConnection } from "../lib/whatsapp/config.server";
+import { META_APP_SECRET, getConnection, isVerifyToken } from "../lib/whatsapp/config.server";
 import { getSettings } from "../lib/core/settings.server";
-import { cancelOrder, paymentLink, suggestedProducts, tagOrder } from "../lib/shopify/shopifyOrders.server";
-import { parseButtonPayload, verifyMetaSignature, type ReplyAction } from "../lib/core/logic";
+import { decrypt } from "../lib/core/crypto.server";
+import { paymentLink, suggestedProducts } from "../lib/shopify/shopifyOrders.server";
+import { runOrderAction } from "../lib/shopify/orderActions.server";
+import { parseButtonPayload, phoneForms, verifyMetaSignature, type ReplyAction } from "../lib/core/logic";
 import { handleCustomerMessage, type Inbound } from "../lib/whatsapp/selfService.server";
 import { recordInbound, sendChat } from "../lib/whatsapp/inbox.server";
 import { onTemplateStatus } from "../lib/whatsapp/appTemplates.server";
@@ -16,11 +18,7 @@ import { logJob } from "../lib/core/platform.server";
 // GET: Meta's one-time subscription check.
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const url = new URL(request.url);
-  if (
-    url.searchParams.get("hub.mode") === "subscribe" &&
-    WEBHOOK_VERIFY_TOKEN &&
-    url.searchParams.get("hub.verify_token") === WEBHOOK_VERIFY_TOKEN
-  ) {
+  if (url.searchParams.get("hub.mode") === "subscribe" && isVerifyToken(url.searchParams.get("hub.verify_token"))) {
     return new Response(url.searchParams.get("hub.challenge") ?? "", { status: 200 });
   }
   return new Response("Forbidden", { status: 403 });
@@ -63,16 +61,42 @@ type Value = {
   reason?: string | null;
 };
 
+type Owner = { shop: string; wabaId: string; phoneNumberId: string };
+
+/**
+ * Who signed the event. "app" = our own Meta app, trusted for every store. Otherwise the stores whose own Meta app
+ * signed it: those events may only touch that store's account, number and messages. null = nobody we know.
+ */
+async function signedBy(raw: string, header: string | null, wabaIds: string[]): Promise<"app" | Owner[] | null> {
+  if (verifyMetaSignature(raw, header, META_APP_SECRET)) return "app";
+  if (!header || !wabaIds.length) return null;
+  const rows = await db.wabaConnection.findMany({ where: { wabaId: { in: wabaIds }, appSecret: { not: null } } });
+  const owners = rows.filter((c) => verifyMetaSignature(raw, header, decrypt(c.appSecret!)));
+  return owners.length ? owners : null;
+}
+
 export const action = async ({ request }: ActionFunctionArgs) => {
   const raw = await request.text();
-  if (!verifyMetaSignature(raw, request.headers.get("x-hub-signature-256"), META_APP_SECRET)) {
-    return new Response("Invalid signature", { status: 401 });
+  let body: { entry?: { id?: string; changes?: { field?: string; value?: Value }[] }[] };
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return new Response("Bad request", { status: 400 });
   }
-  const body = JSON.parse(raw);
+  const entries = Array.isArray(body?.entry) ? body.entry : [];
+  const signer = await signedBy(raw, request.headers.get("x-hub-signature-256"), entries.slice(0, 50).map((e) => String(e?.id ?? "")));
+  if (!signer) return new Response("Invalid signature", { status: 401 });
 
-  for (const entry of body.entry ?? []) {
+  for (const entry of entries) {
     for (const change of entry.changes ?? []) {
       const value: Value = change.value ?? {};
+      const numberId = value.metadata?.phone_number_id;
+      let only: string | undefined; // the one store this event may touch
+      if (signer !== "app") {
+        const mine = signer.filter((o) => o.wabaId === String(entry.id ?? ""));
+        only = mine.find((o) => o.phoneNumberId === numberId)?.shop;
+        if (!mine.length || (!only && change.field !== "message_template_status_update")) continue;
+      }
       // A failure in one item must not 500 the whole batch, or Meta redelivers everything.
       const logFail = (what: string) => (e: unknown) => {
         console.error(`[whatsapp] ${what}`, e);
@@ -84,9 +108,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
           .catch(logFail("template status"));
         continue;
       }
-      for (const s of value.statuses ?? []) await handleStatus(s, value.metadata?.phone_number_id).catch(logFail("status"));
+      for (const s of value.statuses ?? []) await handleStatus(s, numberId, only).catch(logFail("status"));
       for (const m of value.messages ?? []) {
-        await handleInbound(m, value.metadata?.phone_number_id).catch(logFail("reply"));
+        await handleInbound(m, numberId, only).catch(logFail("reply"));
       }
     }
   }
@@ -94,12 +118,12 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   return new Response("OK");
 };
 
-async function handleStatus(s: NonNullable<Value["statuses"]>[number], phoneNumberId?: string) {
-  await db.chatMessage.updateMany({ where: { wamid: s.id }, data: { status: s.status } });
+async function handleStatus(s: NonNullable<Value["statuses"]>[number], phoneNumberId?: string, only?: string) {
+  await db.chatMessage.updateMany({ where: { wamid: s.id, shop: only }, data: { status: s.status } });
   // Something reached the customer: any account-level issue on this number is over.
   if (phoneNumberId && (s.status === "delivered" || s.status === "read")) await clearAccountIssue(phoneNumberId);
   const msg = await db.message.findUnique({ where: { wamid: s.id } });
-  if (!msg) return;
+  if (!msg || (only && msg.shop !== only)) return;
   // Delivery times and Meta's charge for the Logs (each report can arrive out of order).
   const at = s.timestamp ? new Date(Number(s.timestamp) * 1000) : new Date();
   const details = {
@@ -124,37 +148,59 @@ async function handleStatus(s: NonNullable<Value["statuses"]>[number], phoneNumb
   }
 }
 
-async function handleInbound(m: NonNullable<Value["messages"]>[number], phoneNumberId?: string) {
-  if (m.type !== "button" || !m.button?.payload) return handleCustomerMessage(m, phoneNumberId); // text, menu buttons, STOP
+/** Their next message is for the team (inbox), so hold back the self-service menu for a while. */
+function holdMenu(shop: string, phone: string, orderId: string | null) {
+  const id = `${shop}:${phone}`;
+  const data = { orderId, menuSentAt: new Date(Date.now() + 2 * 3_600_000) };
+  return db.chat.upsert({ where: { id }, create: { id, shop, phone, ...data }, update: data });
+}
+
+/** Answer to a button tapped after the order's question was settled (answered differently, or the time ran out). */
+const LATE: Record<string, (order: string) => string> = {
+  confirm: (o) => `Order ${o} is already confirmed. Our team will read this and message you here.`,
+  cancel: (o) => `We already have your request to cancel order ${o}. Our team will read this and message you here.`,
+  store_cancelled: (o) => `Order ${o} was cancelled by the store. Our team will read this and message you here.`,
+  no_reply: (o) => `Thanks for your reply! The time to answer for order ${o} had already passed, so our team will check it and message you here.`,
+};
+
+async function handleInbound(m: NonNullable<Value["messages"]>[number], phoneNumberId?: string, only?: string) {
+  if (m.type !== "button") return handleCustomerMessage(m, phoneNumberId); // text, menu buttons, STOP
 
   // Tap on a template quick-reply button (COD Confirm / Cancel / Talk to agent).
-  const parsed = parseButtonPayload(m.button.payload);
-  if (!parsed) return;
+  const parsed = m.button?.payload ? parseButtonPayload(m.button.payload) : null;
+  // A library template's button ("Stop promotions", "Shop now") carries only its text: the same as typing it.
+  if (!parsed) return handleCustomerMessage({ ...m, type: "text", text: { body: m.button?.text ?? "" } }, phoneNumberId);
   const msg = await db.message.findUnique({ where: { id: parsed.messageId } });
-  if (!msg || msg.toPhone !== m.from) return; // unknown, or not theirs
-  await recordInbound(msg.shop, m.from, m.button.text ?? parsed.action, m.id);
+  if (!msg || (only && msg.shop !== only) || !phoneForms(m.from).includes(msg.toPhone)) return; // unknown, or not theirs
+  // A redelivered webhook: already handled.
+  if (!(await recordInbound(msg.shop, msg.toPhone, m.button?.text ?? parsed.action, m.id))) return;
 
-  // Claim the answer atomically: a second tap (or a redelivered webhook) must not tag, cancel or reply again.
-  const claimed = await db.message.updateMany({ where: { id: msg.id, reply: null }, data: { reply: parsed.action, repliedAt: new Date() } });
-  if (claimed.count !== 1) return; // already answered
-  const r = REPLY[parsed.action];
+  const { action } = parsed;
+  if (msg.reply === action) return; // tapped the same button again
+  if (msg.reply && msg.reply !== "change") {
+    // Settled already. Changing their mind (or answering too late) needs a person, so tell the team and the customer.
+    const late = LATE[msg.reply];
+    if (!late || action === "good" || action === "bad") return;
+    await runOrderAction(msg, { tag: REPLY.change.tag, cancelNote: null });
+    await holdMenu(msg.shop, msg.toPhone, msg.orderId);
+    const conn = await getConnection(msg.shop);
+    if (conn) await sendChat(msg.shop, conn, msg.toPhone, late(msg.orderName ?? ""));
+    return;
+  }
+
+  // Claim the answer atomically: a second tap at the same moment must not tag, cancel or reply again.
+  // "Talk to agent" doesn't settle the order: the customer can still confirm or cancel afterwards.
+  const claimed = await db.message.updateMany({ where: { id: msg.id, reply: msg.reply }, data: { reply: action, repliedAt: new Date() } });
+  if (claimed.count !== 1) return;
+  const r = REPLY[action];
 
   const settings = await getSettings(msg.shop);
-  let cancels = parsed.action === "cancel" && settings.cancelOnNo;
-  if (msg.orderId) {
-    await tagOrder(msg.shop, msg.orderId, [r.tag]);
-    // Shopify refuses to cancel some orders (e.g. already paid or fulfilled); then don't say it was cancelled.
-    if (cancels) cancels = (await cancelOrder(msg.shop, msg.orderId, "Customer cancelled via WhatsApp")).ok;
-  }
-  if (parsed.action === "change" || parsed.action === "bad") {
-    // Their next message is for the team (inbox), so hold back the self-service menu for a while.
-    const id = `${msg.shop}:${m.from}`;
-    await db.chat.upsert({
-      where: { id },
-      create: { id, shop: msg.shop, phone: m.from, orderId: msg.orderId, menuSentAt: new Date(Date.now() + 2 * 3_600_000) },
-      update: { orderId: msg.orderId, menuSentAt: new Date(Date.now() + 2 * 3_600_000) },
-    });
-  }
+  const wantsCancel = action === "cancel" && settings.cancelOnNo;
+  // Shopify refuses to cancel some orders (e.g. already paid or fulfilled), or can't be reached right now
+  // (then it is tried again in the background); either way don't say it was cancelled.
+  const done = await runOrderAction(msg, { tag: r.tag, cancelNote: wantsCancel ? "Customer cancelled via WhatsApp" : null });
+  const cancels = wantsCancel && done.state === "done";
+  if (action === "change" || action === "bad") await holdMenu(msg.shop, msg.toPhone, msg.orderId);
 
   // The customer just messaged us, so the free 24h window is open for a plain text reply.
   const conn = await getConnection(msg.shop);
@@ -162,15 +208,15 @@ async function handleInbound(m: NonNullable<Value["messages"]>[number], phoneNum
     ? `No problem, we have cancelled order ${msg.orderName}. Reply any time if you change your mind.`
     : r.text(msg.orderName ?? "");
   if (!conn) return;
-  await sendChat(msg.shop, conn, msg.toPhone, text);
+  if (action !== "confirm" || settings.thankYouReply) await sendChat(msg.shop, conn, msg.toPhone, text);
 
   // Prepaid offer after a COD confirmation.
-  if (parsed.action === "confirm" && settings.payLinkOffer && msg.orderId) {
+  if (action === "confirm" && settings.payLinkOffer && msg.orderId) {
     const link = await paymentLink(msg.shop, msg.orderId);
     if (link) await sendChat(msg.shop, conn, msg.toPhone, `Prefer to pay now and skip cash on delivery? You can pay securely here: ${link}`);
   }
   // Happy customer: review link and a few products.
-  if (parsed.action === "good") {
+  if (action === "good") {
     const lines = settings.reviewUrl ? [`We'd love a review: ${settings.reviewUrl}`] : [];
     if (settings.crossSell) {
       const products = await suggestedProducts(msg.shop);

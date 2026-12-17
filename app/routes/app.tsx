@@ -4,6 +4,7 @@ import { Outlet, isRouteErrorResponse, useLoaderData, useLocation, useRouteError
 import { adminLocale, translate } from "../i18n";
 import { LocaleContext } from "../components/admin";
 import { schemeCss } from "../components/mfs";
+import { ConnectionLost, fixSelects, isConnectionError, markAppReady } from "../components/live";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 
@@ -71,6 +72,8 @@ export default function App() {
     if (fromAdmin) setUiLocale(adminLocale(fromAdmin));
   }, [fromShopify]);
   const t = (x: string) => translate(uiLocale, x);
+  useEffect(markAppReady, []);
+  useEffect(fixSelects, []);
 
   useEffect(() => {
     document.documentElement.lang = uiLocale;
@@ -140,6 +143,9 @@ export default function App() {
 export function ErrorBoundary() {
   const error = useRouteError();
   const isResponse = isRouteErrorResponse(error);
+  // While the app is already open, a lost connection or a restart page must not look like a sign-in response
+  // (Shopify's boundary would show it as a blank page): say so and reconnect.
+  if (isConnectionError(error)) return <ConnectionLost />;
   if (isResponse && (error.status < 400 || error.status === 401)) return boundary.error(error);
   const notFound = isResponse && error.status === 404;
   const message = notFound ? "This page doesn't exist or was removed." : isResponse && typeof error.data === "string" && error.status < 500 ? error.data : "Something went wrong while loading this page.";

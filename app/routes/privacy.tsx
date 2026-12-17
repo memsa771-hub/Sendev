@@ -7,7 +7,7 @@ export const meta: MetaFunction = () => [{ title: "Privacy policy · Sendev: Sma
 
 export const loader = async () => ({ contact: process.env.SUPPORT_EMAIL || null });
 
-const UPDATED = "14 December 2026";
+const UPDATED = "17 December 2026";
 
 export default function Privacy() {
   const { contact } = useLoaderData<typeof loader>();
@@ -26,8 +26,8 @@ export default function Privacy() {
 
         <h2>Information we handle</h2>
         <ul>
-          <li><b>About the merchant:</b> the store&apos;s Shopify domain, name, country and city, the plan chosen, app settings, and the access token Shopify gives the app.</li>
-          <li><b>About the merchant&apos;s customers</b>, received from Shopify when an order is placed, fulfilled or a checkout is abandoned: first name, phone number, order number and total, payment method, city, the items in an abandoned checkout and, when a customer asks to change it, the shipping address.</li>
+          <li><b>About the merchant:</b> the store&apos;s Shopify domain, name, country and city, the plan chosen, app settings, the access token Shopify gives the app and, when the store connects its own WhatsApp number, that number&apos;s Meta account IDs, access token and App secret.</li>
+          <li><b>About the merchant&apos;s customers</b>, received from Shopify when an order is placed, fulfilled or a checkout is abandoned: name, phone number, order number and total, payment method, city, the items in an abandoned checkout and, when a customer asks to change it, the shipping address.</li>
           <li><b>WhatsApp messages:</b> the messages the app sends, their delivery and read status, the buttons customers tap and the messages customers send to the store&apos;s WhatsApp number.</li>
           <li><b>Marketing consent:</b> whether a customer signed up for or unsubscribed from WhatsApp offers, when and how.</li>
         </ul>
@@ -50,13 +50,13 @@ export default function Privacy() {
 
         <h2>How long we keep it</h2>
         <ul>
-          <li>The text of WhatsApp messages is removed after 90 days; delivery records stay for the merchant&apos;s reports.</li>
+          <li>The text of WhatsApp messages is removed after 90 days at most; delivery records stay for the merchant&apos;s reports.</li>
           <li>When a merchant uninstalls the app, Shopify asks us to delete the store&apos;s data 48 hours later, and we delete it, including all customer information. Billing and security records without customer data are kept as required for accounting.</li>
           <li>When a customer asks a merchant to delete their data, Shopify forwards the request to us and we delete that customer&apos;s information.</li>
         </ul>
 
         <h2>Security</h2>
-        <p>Data is sent over HTTPS. WhatsApp access tokens and merchants&apos; AI keys are encrypted in our database. Access to the database and admin tools is limited to our team.</p>
+        <p>Data is sent over HTTPS. WhatsApp access tokens, Meta App secrets and merchants&apos; AI keys are also encrypted in our database. Access to the database and admin tools is limited to our team.</p>
 
         <h2>Your rights</h2>
         <p>

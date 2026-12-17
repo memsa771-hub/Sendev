@@ -115,6 +115,12 @@ export const TEMPLATES = {
 
 export type TemplateKey = keyof typeof TEMPLATES;
 
+/** A message's text and buttons in the store's wording style (only confirmation and COD messages have styles). */
+export function styledTemplate(key: TemplateKey, style: string): { body: string; buttons: string[] } {
+  const t = (TEMPLATES[`${key}_${style}` as TemplateKey] ?? TEMPLATES[key]) as { body: string; quickReplies?: readonly string[] };
+  return { body: t.body, buttons: [...(t.quickReplies ?? [])] };
+}
+
 /** What each template is for, shown in the admin. */
 export const TEMPLATE_PURPOSE: Record<TemplateKey, string> = {
   order_confirmation: "Prepaid orders, right after checkout",

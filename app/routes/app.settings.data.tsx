@@ -1,9 +1,10 @@
 import { useEffect } from "react";
-import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import { getSettings, updateSettings } from "../lib/core/settings.server";
 import { FormSaveBar, checked, useDraft, useT, useToast, val } from "../components/admin";
+import { guarded } from "../components/live";
 import { PageHead, Section, Toggle } from "../components/mfs";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
@@ -23,6 +24,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   return { saved: true };
 };
 
+export const clientAction = ({ serverAction }: ClientActionFunctionArgs) => guarded(serverAction);
+
 export default function DataFilters() {
   const t = useT();
   const { s: initial } = useLoaderData<typeof loader>();
@@ -31,7 +34,7 @@ export default function DataFilters() {
   const toast = useToast();
 
   useEffect(() => {
-    if (f.state === "idle" && f.data?.saved) toast("Analytics filters saved");
+    if (f.state === "idle" && f.data) toast("message" in f.data ? String(f.data.message) : "Analytics filters saved", !f.data.saved);
   }, [f.state, f.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (

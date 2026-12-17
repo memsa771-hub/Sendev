@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
@@ -7,7 +7,10 @@ import { approvedTemplates } from "../lib/whatsapp/library.server";
 import { customLabels } from "../lib/whatsapp/library";
 import { getSettings, updateSettings } from "../lib/core/settings.server";
 import { LockedBanner, checked, useT, useToast, val } from "../components/admin";
+import { guarded } from "../components/live";
+import { dayLabel } from "../components/ui";
 import { Badge, Empty, Kpi, Kpis, Mfs, PageHead, Section, Toggle } from "../components/mfs";
+import { cancelRuleMessages } from "../lib/jobs/automation.server";
 import { lockedPlan } from "../lib/billing/plans.server";
 import { cartHours } from "../lib/core/logic";
 import { getCatalog } from "../lib/core/platform.server";
@@ -24,7 +27,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     getCatalog("catalog_cart_hours"),
     getCatalog("catalog_rule_hours"),
     db.message.count({ where: { shop, type: isRule, status: { in: ["sent", "delivered", "read"] }, sentAt: { gte: since } } }),
-    db.message.count({ where: { shop, type: isRule, status: "queued" } }),
+    db.message.count({ where: { shop, type: isRule, status: "queued", availableAt: { gt: new Date() } } }),
     db.message.aggregate({ where: { shop, type: "cod_order_verification", createdAt: { gte: since } }, _sum: { remindersSent: true } }),
     db.checkout.count({ where: { shop, status: "recovered", abandonedAt: { gte: since } } }),
   ]);
@@ -50,16 +53,16 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
       why: lastSkip.find((x) => x.type === `rule:${id}`)?.lastError?.replace(/^Not sent: /, "") ?? null,
     };
   };
-  const titles = Object.fromEntries(
-    (await db.libraryTemplate.findMany({ where: { id: { in: rules.flatMap((r) => (r.libraryTemplateId ? [r.libraryTemplateId] : [])) } }, select: { id: true, title: true } })).map((t) => [t.id, t.title]),
-  );
+  const used = await db.libraryTemplate.findMany({ where: { id: { in: rules.flatMap((r) => (r.libraryTemplateId ? [r.libraryTemplateId] : [])) } }, select: { id: true, title: true, category: true } });
+  const titles = Object.fromEntries(used.map((t) => [t.id, t.title]));
+  const offers = new Set(used.filter((t) => t.category === "MARKETING").map((t) => t.id));
   return {
     s: {
       ruleVip: s.ruleVip, vipAmount: String(s.vipAmount),
       confirmEnabled: s.confirmEnabled, codReminders: s.retries > 0, cartStep1: s.cartStep1, cartStep2: s.cartStep2, cartStep3: s.cartStep3, reviewEnabled: s.reviewEnabled,
     },
     built: { retries: s.retries, wait: s.retryWaitHours, cartHours: cartHours(s, cartDefaults), cartDiscounts: s.cartDiscounts, reviewDays: s.reviewDelayDays },
-    rules: rules.map((r) => ({ id: r.id, result: ruleResult(r.id), name: r.name, trigger: r.trigger, field: r.field, op: r.op, value: r.value, action: r.action, template: r.libraryTemplateId ? titles[r.libraryTemplateId] ?? "a removed template" : null, tag: r.tag, delayHours: r.delayHours, active: r.active, lastError: r.lastError })),
+    rules: rules.map((r) => ({ id: r.id, result: ruleResult(r.id), name: r.name, trigger: r.trigger, field: r.field, op: r.op, value: r.value, action: r.action, template: r.libraryTemplateId ? titles[r.libraryTemplateId] ?? "a removed template" : null, tag: r.tag, delayHours: r.delayHours, active: r.active, lastError: r.lastError, tagged: r.tagged, lastRunAt: r.lastRunAt?.toISOString() ?? null, offer: offers.has(r.libraryTemplateId ?? "") })),
     // Wait choices come from Ops > Configuration; a rule's current wait is always offered.
     waits: [...new Set([0, ...ruleHours, ...rules.map((r) => r.delayHours)])].sort((a, b) => a - b),
     results: { ruleSent, ruleScheduled, codReminders: codReminders._sum.remindersSent ?? 0, cartsRecovered },
@@ -75,24 +78,28 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const shop = session.shop;
   const b = (await request.json()) as Record<string, string | boolean | string[]>;
   if (b.intent === "standard") {
-    const amount = Number(b.vipAmount);
-    if (!(amount > 0)) return { ok: false, message: "Enter an order value above 0" };
-    const cur = await getSettings(shop);
-    await updateSettings(shop, {
-      // Order confirmation is the core rule: it is switched on or off in Orders & COD, not here.
-      ruleVip: Boolean(b.ruleVip), vipAmount: amount,
-      cartStep1: Boolean(b.cartStep1), cartStep2: Boolean(b.cartStep2), cartStep3: Boolean(b.cartStep3), reviewEnabled: Boolean(b.reviewEnabled),
-      // Reminders are a count: off is 0, turning them back on restores one reminder.
-      retries: b.codReminders ? Math.max(cur.retries, 1) : 0,
-    });
+    // Only the switch that was changed is sent, so two quick changes (or another open tab) can't undo each other.
+    // Order confirmation is the core rule: it is switched on or off in Orders & COD, not here.
+    const patch: Record<string, boolean | number> = {};
+    for (const k of ["ruleVip", "cartStep1", "cartStep2", "cartStep3", "reviewEnabled"]) if (k in b) patch[k] = Boolean(b[k]);
+    if ("vipAmount" in b) {
+      patch.vipAmount = Number(b.vipAmount);
+      if (!(patch.vipAmount > 0)) return { ok: false, message: "Enter an order value above 0" };
+    }
+    // Reminders are a count: off is 0, turning them back on restores one reminder.
+    if ("codReminders" in b) patch.retries = b.codReminders ? Math.max((await getSettings(shop)).retries, 1) : 0;
+    if (!Object.keys(patch).length) return { ok: false, message: "Nothing to change" };
+    await updateSettings(shop, patch);
     return { ok: true, message: "Automation saved" };
   }
   if (b.intent === "toggle") {
     await db.automationRule.updateMany({ where: { id: String(b.id), shop }, data: { active: Boolean(b.active) } });
-    return { ok: true, message: b.active ? "Rule turned on" : "Rule turned off" };
+    const dropped = b.active ? 0 : await cancelRuleMessages(shop, String(b.id));
+    return { ok: true, message: b.active ? "Rule turned on" : `Rule turned off${dropped ? `. ${dropped} waiting message${dropped === 1 ? "" : "s"} cancelled` : ""}` };
   }
   if (b.intent === "delete") {
     await db.automationRule.deleteMany({ where: { id: String(b.id), shop } });
+    await cancelRuleMessages(shop, String(b.id));
     return { ok: true, message: "Rule deleted" };
   }
   const name = String(b.name ?? "").trim().slice(0, 80);
@@ -120,6 +127,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   });
   return { ok: true, message: "Rule created" };
 };
+
+export const clientAction = ({ serverAction }: ClientActionFunctionArgs) => guarded(serverAction);
 
 const TRIGGER: Record<string, string> = { order_created: "Order placed", order_tagged: "Order tagged", order_fulfilled: "Order fulfilled" };
 const TRIGGER_HELP: Record<string, string> = {
@@ -151,6 +160,7 @@ export default function Automations() {
   const toast = useToast();
   const [form, setForm] = useState(blank);
   const [tried, setTried] = useState(false);
+  const [doomed, setDoomed] = useState<{ id: string; name: string; waiting: number } | null>(null); // rule in the Delete window
   const post = (data: Record<string, string | boolean | string[]>) => f.submit(data, { method: "post", encType: "application/json" });
 
   useEffect(() => {
@@ -182,8 +192,20 @@ export default function Automations() {
     </s-stack>
   );
 
+  const create = () => post({ intent: "create", ...form, custom: chosen?.custom.map((_, i) => form.custom[i] ?? "") ?? [] });
+
   return (
     <s-page heading={t("Automations")}>
+      <s-modal id="delete-rule" heading="Delete this rule?">
+        <s-paragraph>{`“${doomed?.name ?? ""}” stops running.${doomed?.waiting ? ` ${doomed.waiting} message${doomed.waiting === 1 ? "" : "s"} still waiting to go out won't be sent.` : ""} Messages it already sent stay in your message log.`}</s-paragraph>
+        <s-button slot="primary-action" variant="primary" tone="critical" commandFor="delete-rule" command="--hide" onClick={() => doomed && post({ intent: "delete", id: doomed.id })}>Delete rule</s-button>
+        <s-button slot="secondary-actions" commandFor="delete-rule" command="--hide">Keep rule</s-button>
+      </s-modal>
+      <s-modal id="offer-rule" heading="Send this offer for every order?">
+        <s-paragraph>{`“${chosen?.title ?? ""}” is an offer and this rule has no condition, so it goes out for every order (${TRIGGER[form.trigger].toLowerCase()}) to customers who signed up for WhatsApp offers.`}</s-paragraph>
+        <s-button slot="primary-action" variant="primary" commandFor="offer-rule" command="--hide" onClick={create}>Add rule</s-button>
+        <s-button slot="secondary-actions" commandFor="offer-rule" command="--hide">Go back</s-button>
+      </s-modal>
       <PageHead icon="zap" title={"Automations"} sub=<>Rules that run by themselves when orders come in.</> />
       {locked && <LockedBanner feature="Automation rules" plan={locked} />}
       <Mfs>
@@ -195,7 +217,7 @@ export default function Automations() {
         </Kpis>
       </Mfs>
 
-      <Section heading="Standard rules" sub="On by default. Turn off any you don't want">
+      <Section heading="Standard rules" sub="Ready to use. Turn each one on or off">
         <s-stack gap="base">
           <s-paragraph color="subdued">COD reminders are set in Orders & COD and delivery mode in Settings → WhatsApp, so you set them once for every rule.</s-paragraph>
           <Standard title="Order placed → send confirmation" detail="The core message: every new order gets a WhatsApp confirmation. Turned on or off in Orders & COD.">
@@ -207,7 +229,7 @@ export default function Automations() {
           </Standard>
           {(
             [
-              ["codReminders", "COD with no reply → send a reminder", `${Math.max(built.retries, 1)} reminder(s), every ${built.wait} hours`, "/app/cod#reminders"],
+              ["codReminders", "COD with no reply → send a reminder", `${Math.max(built.retries, 1)} reminder${built.retries > 1 ? "s" : ""}, every ${built.wait} hours`, "/app/cod#reminders"],
               ["cartStep1", `Cart abandoned ${hrs(built.cartHours[0])} → reminder`, "A friendly nudge with a link back to the cart.", "/app/cod/cart"],
               ["cartStep2", `Cart abandoned ${hrs(built.cartHours[1])} → reminder`, built.cartDiscounts ? "Includes a single-use discount code for this customer." : "A second reminder with the cart link.", "/app/cod/cart"],
               ["cartStep3", `Cart abandoned ${hrs(built.cartHours[2])} → final reminder`, built.cartDiscounts ? "Last reminder with a bigger discount." : "Last reminder before the cart counts as lost.", "/app/cod/cart"],
@@ -219,16 +241,16 @@ export default function Automations() {
               <Standard title={title} detail={detail}>
                 <s-stack direction="inline" gap="base" alignItems="center">
                   <s-button variant="tertiary" href={href}>Settings</s-button>
-                  <Toggle label={title} labelAccessibilityVisibility="exclusive" checked={s[key]} onChange={(e) => post({ intent: "standard", ...s, [key]: checked(e) })} />
+                  <Toggle label={title} labelAccessibilityVisibility="exclusive" checked={s[key]} onChange={(e) => post({ intent: "standard", [key]: checked(e) })} />
                 </s-stack>
               </Standard>
             </s-stack>
           ))}
           <s-divider />
           <Toggle label="High-value order → tag VIP" details="Adds a VIP tag to the order and to the customer in Shopify, so you can find VIP customers and target them in campaigns."
-            checked={s.ruleVip} onChange={(e) => post({ intent: "standard", ...s, ruleVip: checked(e) })} />
+            checked={s.ruleVip} onChange={(e) => post({ intent: "standard", ruleVip: checked(e) })} />
           {s.ruleVip && (
-            <s-number-field label="Order value above" value={s.vipAmount} min={1} onChange={(e) => post({ intent: "standard", ...s, vipAmount: val(e) })} />
+            <s-number-field label="Order value above" value={s.vipAmount} min={1} onChange={(e) => post({ intent: "standard", vipAmount: val(e) })} />
           )}
         </s-stack>
       </Section>
@@ -247,16 +269,18 @@ export default function Automations() {
               {rules.map((r) => (
                 <s-table-row key={r.id}>
                   <s-table-cell><s-stack gap="small-300"><s-text>{r.name}</s-text>
-                    <s-text color="subdued">{r.result.sent + r.result.waiting + r.result.notSent
+                    <s-text color="subdued">{r.action === "tag"
+                      ? (r.tagged ? `Tagged ${r.tagged.toLocaleString()} order${r.tagged === 1 ? "" : "s"}${r.lastRunAt ? ` · last on ${dayLabel(r.lastRunAt)}` : ""}` : "Hasn't run yet")
+                      : r.result.sent + r.result.waiting + r.result.notSent
                       ? `Last 30 days: ${r.result.sent} sent${r.result.waiting ? ` · ${r.result.waiting} waiting` : ""}${r.result.notSent ? ` · ${r.result.notSent} not sent${r.result.why ? ` (${r.result.why.charAt(0).toLowerCase()}${r.result.why.slice(1)})` : ""}` : ""}`
                       : "Hasn't run yet"}</s-text>{r.lastError && <s-text tone="critical">{r.lastError}</s-text>}</s-stack></s-table-cell>
                   <s-table-cell>{`${TRIGGER[r.trigger] ?? r.trigger}${r.field ? ` · ${condition(r)}` : ""}`}</s-table-cell>
-                  <s-table-cell>{thenText(r)}</s-table-cell>
+                  <s-table-cell><s-stack gap="small-300"><s-text>{thenText(r)}</s-text>{r.offer && <s-text color="subdued">Offer: only to customers who signed up for WhatsApp offers</s-text>}</s-stack></s-table-cell>
                   <s-table-cell>{r.active ? <Badge tone="yes">Active</Badge> : <Badge>Inactive</Badge>}</s-table-cell>
                   <s-table-cell>
                     <s-stack direction="inline" gap="small">
                       <s-button variant="tertiary" onClick={() => post({ intent: "toggle", id: r.id, active: !r.active })}>{r.active ? "Turn off" : "Turn on"}</s-button>
-                      <s-button variant="tertiary" tone="critical" onClick={() => post({ intent: "delete", id: r.id })}>Delete</s-button>
+                      <s-button variant="tertiary" tone="critical" commandFor="delete-rule" command="--show" onClick={() => setDoomed({ id: r.id, name: r.name, waiting: r.result.waiting })}>Delete</s-button>
                     </s-stack>
                   </s-table-cell>
                 </s-table-row>
@@ -329,9 +353,8 @@ export default function Automations() {
                 setTried(true);
                 if (Object.values(problems).some(Boolean)) return;
                 // An offer on every single order is rarely intended: ask first.
-                if (form.action === "send" && chosen?.marketing && !form.field
-                  && !window.confirm(`"${chosen.title}" is an offer, and this rule has no condition, so it goes out for every order (${TRIGGER[form.trigger].toLowerCase()}) to customers who signed up for offers. Add it anyway?`)) return;
-                post({ intent: "create", ...form, custom: chosen?.custom.map((_, i) => form.custom[i] ?? "") ?? [] });
+                if (form.action === "send" && chosen?.marketing && !form.field) (document.getElementById("offer-rule") as unknown as { showOverlay: () => void }).showOverlay();
+                else create();
               }}>Add rule</s-button>
           </s-stack>
         </s-stack>

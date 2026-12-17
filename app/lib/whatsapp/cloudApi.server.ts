@@ -46,6 +46,9 @@ export type PhoneInfo = { display_phone_number?: string; verified_name?: string;
 /** Number, business name and quality rating shown on Home / Connect. */
 const phoneCache = new Map<string, { at: number; info: PhoneInfo }>();
 
+/** After connecting, changing or removing a number. */
+export const forgetPhoneInfo = (phoneNumberId: string) => phoneCache.delete(phoneNumberId);
+
 /** The number's name, status and quality from Meta, cached for a minute. */
 export async function getPhoneInfo(conn: Connection): Promise<PhoneInfo | null> {
   const hit = phoneCache.get(conn.phoneNumberId);

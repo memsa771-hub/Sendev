@@ -8,7 +8,13 @@ export const WINDOW_MS = 24 * 3_600_000;
 
 /** Saves a customer message. Returns false when Meta redelivered one we already have (same wamid). */
 export async function recordInbound(shop: string, phone: string, text: string, wamid?: string) {
-  return db.chatMessage.create({ data: { shop, phone, direction: "in", text, wamid } }).then(() => true, () => false);
+  return db.chatMessage.create({ data: { shop, phone, direction: "in", text, wamid } }).then(
+    () => true,
+    (e) => {
+      if ((e as { code?: string })?.code === "P2002") return false;
+      throw e;
+    },
+  );
 }
 
 /** Sends a free-form text and logs it to the inbox. `author` = staff name, or null for automatic replies. */
@@ -31,6 +37,10 @@ export async function staffReply(shop: string, phone: string, text: string, auth
   }
   const conn = await getConnection(shop);
   if (!conn) return { ok: false, message: "WhatsApp is not connected." };
-  await sendChat(shop, conn, phone, text, author);
+  try {
+    await sendChat(shop, conn, phone, text, author);
+  } catch (e) {
+    return { ok: false, message: `WhatsApp didn't accept the message: ${(e as Error).message}` };
+  }
   return { ok: true, message: "Sent" };
 }

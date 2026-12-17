@@ -7,6 +7,7 @@ import {
 } from "@shopify/shopify-app-react-router/server";
 import { PrismaSessionStorage } from "@shopify/shopify-app-session-storage-prisma";
 import { redirect } from "react-router";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import prisma from "./db.server";
 
 const shopify = shopifyApp({
@@ -63,5 +64,23 @@ export const authenticate = {
   ...shopify.authenticate,
   admin: (async (request: Request) => (isPreview(request) ? previewAdmin() : realAdmin(request))) as typeof realAdmin,
 };
+/**
+ * Checks a Shopify webhook's signature without touching the store's access token. authenticate.webhook refreshes
+ * an expired token first, which fails once the app is uninstalled: the uninstall and GDPR webhooks would then
+ * answer 500 and the store's data would stay. Use this for webhooks that don't call the Admin API.
+ */
+export async function verifiedWebhook(request: Request) {
+  if (request.method !== "POST") throw new Response(undefined, { status: 405 });
+  const raw = await request.text();
+  const given = Buffer.from(request.headers.get("x-shopify-hmac-sha256") ?? "");
+  const secret = process.env.SHOPIFY_API_SECRET || "";
+  const expected = Buffer.from(createHmac("sha256", secret).update(raw, "utf8").digest("base64"));
+  if (!secret || given.length !== expected.length || !timingSafeEqual(given, expected)) throw new Response(undefined, { status: 401 });
+  const shop = request.headers.get("x-shopify-shop-domain");
+  const topic = request.headers.get("x-shopify-topic");
+  if (!shop || !topic) throw new Response(undefined, { status: 400 });
+  return { shop, topic: topic.toUpperCase().replace(/[/.]/g, "_"), payload: JSON.parse(raw) as Record<string, unknown> };
+}
+
 export const unauthenticated = shopify.unauthenticated;
 export const sessionStorage = shopify.sessionStorage;

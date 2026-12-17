@@ -8,16 +8,16 @@ import { HOLD_MS, accountIssue, holdUntil, isAccountError, recordAccountIssue } 
 import { randomUUID } from "node:crypto";
 import db from "../../db.server";
 import { getConnection } from "./config.server";
-import { sendMessage, WhatsAppError } from "./cloudApi.server";
+import { sendMessage, sendText, WhatsAppError } from "./cloudApi.server";
 import { buildTemplateMessage, followUpAction } from "../core/logic";
 import { getSettings } from "../core/settings.server";
-import { cancelOrder, tagOrder } from "../shopify/shopifyOrders.server";
-import { type TemplateKey } from "./templates";
+import { retryOrderActions, runOrderAction } from "../shopify/orderActions.server";
+import { TEMPLATES, type TemplateKey } from "./templates";
 import { resolveTemplate } from "./appTemplates.server";
 import { getConfig, logJob, runRetention, tracked } from "../core/platform.server";
 import { hasFeature, planStatus, sendingBlocked } from "../billing/plans.server";
 import { lastInboundAt, WINDOW_MS } from "./inbox.server";
-import { canMarket } from "./consent.server";
+import { canMarket, optedOut } from "./consent.server";
 
 async function windowOpen(shop: string, phone: string) {
   const last = await lastInboundAt(shop, phone);
@@ -39,7 +39,8 @@ export type EnqueueInput = {
   toPhone: string;
   customerName: string;
   params: string[];
-  vip?: boolean;
+  /** Send now even in Cost-saving mode: the message carries a discount code that soon expires. */
+  noHold?: boolean;
   /** Wait this long before sending. */
   delayMs?: number;
   city?: string | null;
@@ -69,10 +70,8 @@ export async function enqueue(input: EnqueueInput) {
     await logFailed({ ...input, error: blocked });
     return null;
   }
-  // Delivery mode: High moves urgent sends to the front; Cost-saving holds non-urgent ones.
-  const urgent = input.vip;
-  const priority = settings.deliveryPriority === "high" && urgent ? PRIORITY.confirmation : input.priority;
-  const hold = settings.deliveryPriority === "cost" && input.priority >= PRIORITY.cart && !(await windowOpen(input.shop, input.toPhone));
+  // Cost-saving delivery waits a few hours with non-urgent messages: if the customer writes meanwhile, they are free.
+  const hold = settings.deliveryPriority === "cost" && !input.noHold && input.priority >= PRIORITY.cart && !(await windowOpen(input.shop, input.toPhone));
   const t = await resolveTemplate(input.shop, input.template);
   const type = input.type ?? input.template;
   const existing = await db.message.findUnique({
@@ -92,7 +91,7 @@ export async function enqueue(input: EnqueueInput) {
         orderId: input.orderId,
         orderName: input.orderName,
         type,
-        priority,
+        priority: input.priority,
         availableAt: new Date(Date.now() + (hold ? 6 * 3_600_000 : input.delayMs ?? 0)),
         dependsOnId: input.dependsOnId ?? null,
         toPhone: input.toPhone,
@@ -110,6 +109,14 @@ export async function enqueue(input: EnqueueInput) {
   }
 }
 
+/** Campaigns, cart reminders and rules with an offer template: never sent to a customer who opted out. */
+const isOffer = (m: { type: string; pricingCategory: string | null }) =>
+  /^(campaign:|cart_)/.test(m.type) || (m.type.startsWith("rule:") && m.pricingCategory === "marketing");
+
+/** A cart reminder as plain text; the one with a discount code has three values more. */
+const cartText = (params: string[]) =>
+  TEMPLATES[params.length > 5 ? "cart_reminder_discount" : "cart_reminder"].body.replace(/\{\{(\d+)\}\}/g, (_, i) => params[Number(i) - 1] ?? "");
+
 async function sendOne(id: string) {
   // Atomic claim so two ticks can't send the same row.
   const claimed = await db.message.updateMany({
@@ -119,9 +126,16 @@ async function sendOne(id: string) {
   if (claimed.count !== 1) return;
   const msg = await db.message.findUniqueOrThrow({ where: { id } });
 
-  // A delayed marketing message from an automation rule: the customer may have replied STOP since it was queued.
-  if (msg.type.startsWith("rule:") && msg.pricingCategory === "marketing" && !msg.sentAt && !(await canMarket(msg.shop, msg.toPhone))) {
+  // Offers: the customer may have replied STOP since the message was queued.
+  const offer = isOffer(msg);
+  if (offer && ((await optedOut(msg.shop, msg.toPhone)) || (msg.type.startsWith("rule:") && !msg.sentAt && !(await canMarket(msg.shop, msg.toPhone))))) {
     await db.message.update({ where: { id }, data: { status: "cancelled", lastError: "Not sent: the customer opted out of WhatsApp marketing" } });
+    return;
+  }
+
+  // Switched off by support after it was queued: keep it until the feature is back.
+  if (featureBlocked(await getSettings(msg.shop), msg.priority)) {
+    await db.message.update({ where: { id }, data: { status: "queued", attempts: { decrement: 1 }, availableAt: new Date(Date.now() + 10 * 60_000) } });
     return;
   }
 
@@ -136,10 +150,13 @@ async function sendOne(id: string) {
     if (!conn) throw new WhatsAppError("WhatsApp is not connected for this shop", 400);
     const params = JSON.parse(msg.params) as string[];
     const body = buildTemplateMessage(msg.toPhone, msg.templateName, msg.language, params, msg.buttonPayloads ? JSON.parse(msg.buttonPayloads) : []);
-    const wamid = await sendMessage(conn, body);
+    // A cart reminder to a customer who wrote in the last 24 hours goes as a normal message, which Meta doesn't
+    // charge for. This is what Cost-saving waits for. If it isn't accepted, the approved template is sent.
+    const free = msg.type.startsWith("cart_") && params.length && (await windowOpen(msg.shop, msg.toPhone));
+    const wamid = free ? await sendText(conn, msg.toPhone, cartText(params)).catch(() => sendMessage(conn, body)) : await sendMessage(conn, body);
     await db.message.update({
       where: { id },
-      data: { status: "sent", wamid, sentAt: new Date(), lastError: null, lastErrorCode: null },
+      data: { status: "sent", wamid, sentAt: new Date(), firstSentAt: msg.firstSentAt ?? new Date(), lastError: null, lastErrorCode: null },
     });
   } catch (e) {
     const err = e instanceof WhatsAppError ? e : new WhatsAppError(String((e as Error)?.message ?? e), 500);
@@ -151,6 +168,15 @@ async function sendOne(id: string) {
         data: { status: "queued", attempts: { decrement: 1 }, lastError: err.message, lastErrorCode: err.code ?? null, availableAt: new Date(Date.now() + HOLD_MS) },
       });
       logJob("send_message", false, err.message);
+      return;
+    }
+    // 132001: the template isn't on this WhatsApp account yet. Right after a store connects its own number its
+    // messages are still being approved, so wait for that instead of losing the order's confirmation.
+    if (err.code === 132001 && Date.now() - msg.createdAt.getTime() < 24 * 3_600_000) {
+      await db.message.update({
+        where: { id },
+        data: { status: "queued", attempts: { decrement: 1 }, lastError: "Waiting for WhatsApp to approve this message", lastErrorCode: err.code, availableAt: new Date(Date.now() + 15 * 60_000) },
+      });
       return;
     }
     const giveUp = !err.retryable || msg.attempts >= MAX_ATTEMPTS;
@@ -169,11 +195,15 @@ async function sendOne(id: string) {
 }
 
 /** Logs a message we could not even try to send (e.g. invalid phone), so it shows as Failed in the log. */
-export async function logFailed(input: Omit<EnqueueInput, "buttons" | "dependsOnId"> & { toPhone: string; error: string }) {
+export async function logFailed(input: Omit<EnqueueInput, "dependsOnId"> & { toPhone: string; error: string }) {
   const t = await resolveTemplate(input.shop, input.template);
+  const id = randomUUID();
   await db.message
     .create({
       data: {
+        id,
+        // Kept so that "Resend" later sends the same buttons, not an empty template.
+        buttonPayloads: input.buttons ? JSON.stringify(input.buttons(id)) : null,
         shop: input.shop, orderId: input.orderId, orderName: input.orderName, type: input.type ?? input.template,
         priority: input.priority, toPhone: input.toPhone, customerName: input.customerName, templateName: t.name,
         language: t.language, params: JSON.stringify(input.params), status: "failed", lastError: input.error,
@@ -182,18 +212,24 @@ export async function logFailed(input: Omit<EnqueueInput, "buttons" | "dependsOn
     .catch(() => {}); // duplicate webhook: already logged
 }
 
+/** Messages waiting to go out now. Automation rules timed for later ("2 days after fulfilment") are not waiting. */
+export const waiting = (shop?: string) => ({
+  status: "queued",
+  ...(shop ? { shop } : {}),
+  NOT: { type: { startsWith: "rule:" }, availableAt: { gt: new Date() } },
+});
+
 /**
  * "Clear queue now": everything queued (for one shop, or all) becomes due immediately and is sent
  * in priority order. Dependencies still hold: a shipping update waits for its own confirmation.
  */
 export async function flushQueue(shop?: string) {
   const { count } = await db.message.updateMany({
-    // Automation rules scheduled for later ("2 days after fulfilment") keep their time.
-    where: { status: "queued", ...(shop ? { shop } : {}), NOT: { type: { startsWith: "rule:" }, availableAt: { gt: new Date() } } },
+    where: waiting(shop),
     data: { availableAt: new Date() },
   });
   await processQueue();
-  const left = await db.message.count({ where: { status: "queued", ...(shop ? { shop } : {}) } });
+  const left = await db.message.count({ where: waiting(shop) });
   return { flushed: count, left };
 }
 
@@ -218,13 +254,10 @@ export async function resendMessages(shop: string, ids: string[]): Promise<{ res
   for (const m of rows) {
     if (resent >= room) break;
     if (!RESENDABLE.includes(m.status) || m.reply || featureBlocked(settings, m.priority)) continue;
-    if (m.priority >= PRIORITY.cart) {
-      const consent = await db.consentLog.findFirst({ where: { shop, phone: m.toPhone }, orderBy: { createdAt: "desc" } });
-      if (consent?.event === "opt_out") continue;
-    }
+    if ((m.priority >= PRIORITY.cart || isOffer(m)) && (await optedOut(shop, m.toPhone))) continue;
     const { count } = await db.message.updateMany({
       where: { id: m.id, status: m.status }, // skip if it changed meanwhile
-      data: { status: "queued", wamid: null, attempts: 0, lastError: null, availableAt: new Date() },
+      data: { status: "queued", wamid: null, attempts: 0, lastError: null, firstSentAt: null, availableAt: new Date() },
     });
     resent += count;
   }
@@ -268,11 +301,17 @@ export async function runFollowUps(now = new Date()) {
   const open = await db.message.findMany({
     where: { type: "cod_order_verification", reply: null, status: { in: ["sent", "delivered", "read"] } },
   });
+  // Shipped already: the customer is getting the order, so don't ask again and never cancel it.
+  const shipped = new Set(
+    open.length
+      ? (await db.message.findMany({ where: { type: "order_shipped", orderId: { in: open.map((m) => m.orderId!) } }, select: { shop: true, orderId: true } })).map((m) => `${m.shop}|${m.orderId}`)
+      : [],
+  );
   const settingsCache = new Map<string, Awaited<ReturnType<typeof getSettings>>>();
   for (const m of open) {
     const s = settingsCache.get(m.shop) ?? (await getSettings(m.shop));
     settingsCache.set(m.shop, s);
-    if (s.suspended || s.killConfirm) continue;
+    if (s.suspended || s.killConfirm || shipped.has(`${m.shop}|${m.orderId}`)) continue;
     const action = followUpAction(m, s, now);
     // Reminders are part of Automation rules (Basic plan and up); auto-cancel works on every plan.
     if (action === "remind" && !(await hasFeature(m.shop, "automations"))) continue;
@@ -286,16 +325,10 @@ export async function runFollowUps(now = new Date()) {
     } else if (action === "give_up") {
       const claimed = await db.message.updateMany({ where: { id: m.id, reply: null }, data: { reply: "no_reply", repliedAt: now } });
       if (claimed.count !== 1 || !m.orderId) continue;
-      // One shop's Shopify error must not stop the others.
-      try {
-        await tagOrder(m.shop, m.orderId, ["No reply"]);
-        const c = await cancelOrder(m.shop, m.orderId, `No WhatsApp reply within ${s.cancelAfterHours}h`);
-        if (!c.ok) logJob("cod_auto_cancel", false, `${m.shop} ${m.orderName ?? m.orderId}: ${c.errors.join("; ") || "Shopify did not cancel the order"}`);
-      } catch (e) {
-        logJob("cod_auto_cancel", false, `${m.shop}: ${(e as Error).message}`);
-      }
+      await runOrderAction(m, { tag: "No reply", cancelNote: `No WhatsApp reply within ${s.cancelAfterHours}h` });
     }
   }
+  await retryOrderActions();
   if (open.length) await processQueue();
 }
 
@@ -309,15 +342,19 @@ export function startWorker() {
   if (global.whatsappWorkerStarted) return;
   global.whatsappWorkerStarted = true;
   // Rows left in "processing" by a process that stopped mid-send go back to the queue. The app runs one
-  // worker (single instance, SQLite), so at start-up nothing else can be sending them.
+  // worker (single instance), so at start-up nothing else can be sending them.
   db.message
     .updateMany({
       where: { status: "processing" },
       data: { status: "queued" },
     })
     .catch(() => {});
+  // The same for a campaign whose recipients were still being added: it continues where it stopped.
+  db.campaign.updateMany({ where: { status: "sending" }, data: { status: "scheduled" } }).catch(() => {});
   setInterval(() => processQueue().catch((e) => console.error("[whatsapp] queue error", e)), 5_000);
   setInterval(() => tracked("cod_follow_ups", runFollowUps), 5 * 60_000);
+  // Soon after a start too: with regular updates the app may never run a full day.
+  setTimeout(() => tracked("retention", runRetention), 60_000);
   setInterval(() => tracked("retention", runRetention), 24 * 3_600_000);
   // Meta checks the address right away, so connect once the server is listening.
   setTimeout(() => import("./metaWebhook.server").then((m) => m.registerMetaWebhook()), 8_000);

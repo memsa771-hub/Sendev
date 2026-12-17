@@ -113,6 +113,9 @@ export async function login(request: Request, name: string, password: string, co
   const session = await storage.getSession(request.headers.get("Cookie"));
   session.set("actor", actor);
   session.set("role", role);
+  // A named account signed in here before: its id would otherwise decide this session's role.
+  session.unset("adminId");
+  session.unset("stamp");
   await audit(actor, "login", null, `${role} from ${clientIp(request) || "unknown IP"}`);
   return { headers: { "Set-Cookie": await storage.commitSession(session) }, role };
 }

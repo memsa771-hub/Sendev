@@ -59,6 +59,7 @@ export function MessageLog({ data: d, title = "Message log" }: { data: MessageLo
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<string | null>(null);
   const [confirmResend, setConfirmResend] = useState(false);
+  const [askResend, setAskResend] = useState<string | null>(null); // one message's Resend, waiting for a yes
 
   const filtered = Object.keys(EMPTY).some((k) => params.get(k));
   const pages = Math.max(1, Math.ceil(d.total / d.pageSize));
@@ -92,7 +93,7 @@ export function MessageLog({ data: d, title = "Message log" }: { data: MessageLo
       a.click();
     }
     if (f.data.message) toast(f.data.message, !f.data.ok);
-    if (f.data.ok && !f.data.csv) { setPicked(new Set()); setConfirmResend(false); }
+    if (f.data.ok && !f.data.csv) { setPicked(new Set()); setConfirmResend(false); setAskResend(null); }
   }, [f.state, f.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const status = params.get("status") ?? "";
@@ -187,7 +188,12 @@ export function MessageLog({ data: d, title = "Message log" }: { data: MessageLo
                   </span>
                 </button>
                 <span className="wa-act">
-                  {m.canResend && <button type="button" className="btn dark sm" disabled={busy} onClick={() => post("resend", [m.id])}>Resend</button>}
+                  {m.canResend && (askResend === m.id ? (
+                    <>
+                      <button type="button" className="btn primary sm" disabled={busy} title="The customer gets it again and Meta charges again" onClick={() => post("resend", [m.id])}>Send again</button>
+                      <button type="button" className="btn ghost sm" onClick={() => setAskResend(null)}>Cancel</button>
+                    </>
+                  ) : <button type="button" className="btn dark sm" disabled={busy} onClick={() => setAskResend(m.id)}>Resend</button>)}
                 </span>
               </div>
               {isOpen && (

@@ -1,15 +1,17 @@
 import { useEffect } from "react";
-import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import { getSettings, updateSettings } from "../lib/core/settings.server";
-import { FormSaveBar, checked, useDraft, useToast, val, useT } from "../components/admin";
+import { lockedPlan } from "../lib/billing/plans.server";
+import { FormSaveBar, LockedBanner, checked, useDraft, useToast, val, useT } from "../components/admin";
+import { guarded } from "../components/live";
 import { PageHead, Section, Toggle } from "../components/mfs";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session } = await authenticate.admin(request);
   const s = await getSettings(session.shop);
-  return { s: { reviewEnabled: s.reviewEnabled, reviewDelayDays: String(s.reviewDelayDays), reviewUrl: s.reviewUrl ?? "", crossSell: s.crossSell } };
+  return { locked: await lockedPlan(session.shop, "selfservice"), s: { reviewEnabled: s.reviewEnabled, reviewDelayDays: String(s.reviewDelayDays), reviewUrl: s.reviewUrl ?? "", crossSell: s.crossSell } };
 };
 
 export const action = async ({ request }: ActionFunctionArgs) => {
@@ -26,15 +28,17 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   return { saved: true, error: null };
 };
 
+export const clientAction = ({ serverAction }: ClientActionFunctionArgs) => guarded(serverAction);
+
 export default function Reviews() {
   const t = useT();
-  const { s: initial } = useLoaderData<typeof loader>();
+  const { s: initial, locked } = useLoaderData<typeof loader>();
   const { draft: s, set, dirty, discard } = useDraft(initial);
   const f = useFetcher<typeof action>();
   const toast = useToast();
 
   useEffect(() => {
-    if (f.state === "idle" && f.data?.saved) toast("Saved");
+    if (f.state === "idle" && f.data) toast(f.data.saved ? "Saved" : f.data.error ?? "Not saved", !f.data.saved);
   }, [f.state, f.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
@@ -43,6 +47,7 @@ export default function Reviews() {
       <s-link slot="breadcrumb-actions" href="/app/automations">Automations</s-link>
       <FormSaveBar id="reviews-save" open={dirty} saving={f.state !== "idle"} onDiscard={discard}
         onSave={() => f.submit(s, { method: "post", encType: "application/json" })} />
+      {locked && <LockedBanner feature="Review requests" plan={locked} />}
       <Section heading="Review request" sub="Asks customers for feedback once the order has arrived">
         <s-stack gap="base">
           <Toggle label="Ask for feedback after shipping" checked={s.reviewEnabled} details="Customers get “Loved it” and “Not happy” buttons. Unhappy replies go to your Inbox." onChange={(e) => set({ reviewEnabled: checked(e) })} />
@@ -52,7 +57,7 @@ export default function Reviews() {
             <s-option value="7">7 days</s-option>
             <s-option value="10">10 days</s-option>
           </s-select>
-          <s-url-field label="Review page link" value={s.reviewUrl} disabled={!s.reviewEnabled} error={f.data?.error ?? undefined} details="Sent to customers who tap “Loved it”." onInput={(e) => set({ reviewUrl: val(e) })} />
+          <s-url-field label="Review page link" value={s.reviewUrl} disabled={!s.reviewEnabled} error={f.data?.error && !("message" in f.data) ? f.data.error : undefined} details="Sent to customers who tap “Loved it”." onInput={(e) => set({ reviewUrl: val(e) })} />
         </s-stack>
       </Section>
       <Section heading="Cross-sell" sub="Product suggestions for customers who loved their order">

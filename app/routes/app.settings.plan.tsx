@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
-import type { ActionFunctionArgs, LoaderFunctionArgs } from "react-router";
+import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs } from "react-router";
 import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { testCharges, activatePurchase, grantPlan, planStatus } from "../lib/billing/plans.server";
+import { testCharges, activateFree, activatePurchase, planStatus } from "../lib/billing/plans.server";
 import { FEATURES, FEATURE_LABEL, INCLUDED_EVERYWHERE, PLANS, aiQuestions, usd, durationLabel, type Feature, type PlanName } from "../lib/billing/plans";
-import { billingEvent, couponProblem, getPlanCatalog, getSale, normalizeCode, offerFor } from "../lib/billing/pricing.server";
+import { billingEvent, couponProblem, getPlanCatalog, getSale, normalizeCode, offerFor, usedCode } from "../lib/billing/pricing.server";
 import { updateSettings } from "../lib/core/settings.server";
 import { useT, useToast } from "../components/admin";
+import { guarded } from "../components/live";
 import type { ReactNode } from "react";
 import { Badge, Card, Kpi, Kpis, Mfs, PageHead } from "../components/mfs";
 import { dayLabel } from "../components/ui";
@@ -17,7 +18,7 @@ import { dayLabel } from "../components/ui";
 const FEATURE_DETAIL: Record<Feature, string> = {
   cart: "Up to 3 WhatsApp reminders with discount codes",
   automations: "Reminders to COD customers who don't reply, VIP tags, your own rules",
-  selfservice: "Returns and address changes inside WhatsApp",
+  selfservice: "Customers do it themselves inside WhatsApp",
   campaigns: "Send to Shopify customer segments who signed up for offers",
   audit: "Proof of WhatsApp marketing consent",
   analytics: "WhatsApp, COD, sales, customers and products",
@@ -37,7 +38,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const [st, seats] = await Promise.all([planStatus(session.shop, catalog), db.inboxSeat.findMany({ where: { shop: session.shop }, orderBy: { createdAt: "asc" } })]);
   const need = new URL(request.url).searchParams.get("need") as Feature | null;
   const offers = Object.fromEntries(await Promise.all(PLANS.map(async (p) => [p, await offerFor(session.shop, p, { catalog, sale, settings: s ?? undefined })])));
-  const couponIssue = s?.coupon ? await couponProblem(s.coupon) : null;
+  const couponIssue = s?.coupon ? await couponProblem(s.coupon, undefined, session.shop) : null;
   return {
     catalog,
     offers,
@@ -50,7 +51,9 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     used: st.used,
     limit: st.limit,
     seatLimit: st.seats,
-    devStore: st.devStore && !st.override,
+    // On a development store everything is unlocked; a plan bought as a test still shows as the current one.
+    devStore: st.devStore,
+    unlocked: st.source === "dev",
     override: st.override,
     seats: seats.map((x) => ({ staff: x.staff, since: x.createdAt.toISOString() })),
     grants: st.grants,
@@ -71,7 +74,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       await updateSettings(session.shop, { coupon: null }, { type: "merchant", id: session.shop });
       return { message: "Code removed" };
     }
-    const problem = await couponProblem(code);
+    const problem = await couponProblem(code, undefined, session.shop);
     if (problem) return { message: problem, error: true };
     await updateSettings(session.shop, { coupon: code }, { type: "merchant", id: session.shop });
     await billingEvent({ shop: session.shop, type: "coupon", detail: `Applied code ${code}`, actor: "merchant" });
@@ -79,8 +82,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
   const chosen = String(form.get("plan")) as PlanName;
   // The first plan is the free trial; every other plan in the catalog can be bought.
-  if (!PLANS.includes(chosen) || chosen === PLANS[0]) return { message: "Unknown plan" };
+  if (!PLANS.includes(chosen) || chosen === PLANS[0]) return { message: "Unknown plan", error: true };
   const plan = chosen as Exclude<PlanName, "Free">;
+  const st = await planStatus(session.shop);
+  if (st.override && PLANS.indexOf(plan) <= PLANS.indexOf(st.plan)) return { message: `Your store already has the ${st.plan} plan from our support team, so there's nothing to buy.`, error: true };
   const catalog = await getPlanCatalog();
   const offer = await offerFor(session.shop, plan, { catalog });
   // A 100% discount: nothing to charge, so the plan starts straight away.
@@ -91,8 +96,9 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       const claimed = await db.$executeRaw`UPDATE "Coupon" SET "uses" = "uses" + 1 WHERE "code" = ${offer.coupon} AND ("maxUses" IS NULL OR "uses" < "maxUses")`;
       await updateSettings(session.shop, { coupon: null }, { type: "merchant", id: session.shop });
       if (claimed !== 1) return { message: "This code has been used up.", error: true };
+      await billingEvent({ shop: session.shop, type: "coupon", detail: usedCode(offer.coupon), actor: "merchant" });
     }
-    await grantPlan(session.shop, plan, catalog[plan].days);
+    await activateFree(session.shop, plan, catalog[plan].days);
     await billingEvent({ shop: session.shop, type: "purchase", plan, amount: 0, detail: `Free with ${offer.label ?? "discount"}`, actor: "merchant" });
     return { message: `${plan} plan is on` };
   }
@@ -101,18 +107,22 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   return billing.request({ plan, isTest: await testCharges(session.shop), amount: offer.price });
 };
 
+export const clientAction = ({ serverAction }: ClientActionFunctionArgs) => guarded(serverAction);
+
 export default function Plan() {
   const t = useT();
   const d = useLoaderData<typeof loader>();
   const f = useFetcher<typeof action>();
   const toast = useToast();
   const busy = f.state !== "idle";
+  const [pick, setPick] = useState<PlanName | null>(null); // plan waiting for a yes in the "change plan" window
+  const buy = (p: PlanName) => f.submit({ plan: p }, { method: "post" });
 
   const c = useFetcher<typeof action>();
   const [code, setCode] = useState("");
 
   useEffect(() => {
-    if (f.state === "idle" && f.data && "message" in f.data) toast(String(f.data.message));
+    if (f.state === "idle" && f.data && "message" in f.data) toast(String(f.data.message), "error" in f.data);
   }, [f.state, f.data]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (c.state === "idle" && c.data && "message" in c.data) {
@@ -122,15 +132,15 @@ export default function Plan() {
     }
   }, [c.state, c.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const status = d.devStore
-    ? "Development store: every feature is unlocked for testing."
+  const status = d.unlocked
+    ? "Development store: every feature is unlocked for testing"
     : d.override
-      ? `${d.plan} plan, set by our support team.`
+      ? `${d.plan} plan, set by our support team`
       : d.active
         ? `${d.plan} plan${d.endsAt ? ` · until ${dayLabel(d.endsAt, true)}` : ""}`
         : `Your ${d.plan} plan ended${d.endsAt ? ` on ${dayLabel(d.endsAt, true)}` : ""}. Messages are paused until you choose a plan.`;
   const usedPct = d.limit ? (d.used / d.limit) * 100 : null;
-  const col = (p: PlanName) => (p === d.plan && d.active && !d.devStore ? "on" : p === "Standard" ? "pop" : "");
+  const col = (p: PlanName) => (p === d.plan && d.active && !d.unlocked ? "on" : p === "Standard" ? "pop" : "");
   const Row = ({ label, detail, cells, hot }: { label: string; detail?: string; cells: (string | boolean)[]; hot?: boolean }) => (
     <tr className={hot ? "hot" : ""}>
       <td className="lead"><div>{label}</div>{detail && <div className="faint small">{detail}</div>}</td>
@@ -149,7 +159,7 @@ export default function Plan() {
 
       <Mfs>
         <Kpis three>
-          <Kpi hero label="Current plan" value={d.devStore ? "Development" : d.plan} detail={status} />
+          <Kpi hero label="Current plan" value={d.unlocked ? "Development" : d.plan} detail={d.devStore && !d.unlocked ? `${status}. Development store: every feature stays unlocked.` : status} />
           <Kpi label="Messages this period" value={d.limit ? `${d.used.toLocaleString()} / ${d.limit.toLocaleString()}` : d.used.toLocaleString()}
             meter={usedPct ?? undefined} detail={d.limit ? `${Math.max(0, d.limit - d.used).toLocaleString()} left` : "Unlimited (fair use)"} />
           <Kpi label="Team inbox seats" value={d.seatLimit === null ? `${d.seats.length} used` : `${d.seats.length} / ${d.seatLimit}`} detail={d.seatLimit === null ? "Unlimited seats" : "Taken when a staff member first replies"} />
@@ -165,7 +175,11 @@ export default function Plan() {
                 {PLANS.map((p) => {
                   const info = d.catalog[p];
                   const offer = d.offers[p];
-                  const current = p === d.plan && d.active && !d.devStore;
+                  const current = p === d.plan && d.active && !d.unlocked;
+                  // A plan from support has no end: only a bigger plan is worth buying on top of it.
+                  const covered = d.override && PLANS.indexOf(p) <= PLANS.indexOf(d.plan);
+                  // Leaving a plan that still has paid days asks first, because they don't carry over.
+                  const loses = d.active && !d.unlocked && !d.override && d.plan !== "Free" && p !== d.plan;
                   return (
                     <th key={p} className={col(p)}>
                       <div className="name">
@@ -178,12 +192,16 @@ export default function Plan() {
                       </div>
                       <div className="per">{info.price ? `for ${durationLabel(info.days)}` : `for ${durationLabel(info.days)}, no card needed`}</div>
                       {offer.percent > 0 && <div className="per off">{offer.label}</div>}
-                      {current || p === "Free" ? (
-                        <s-button disabled>{current ? "Your plan" : "Starts on install"}</s-button>
+                      {p === "Free" || covered ? (
+                        <s-button disabled>{current ? "Your plan" : p === "Free" ? "Starts on install" : "Included"}</s-button>
+                      ) : loses ? (
+                        <s-button variant={p === "Standard" || p === d.need?.plan ? "primary" : "secondary"} loading={busy && pick === p}
+                          commandFor="change-plan" command="--show" onClick={() => setPick(p)}>{`Choose ${p}`}</s-button>
                       ) : (
                         <s-button variant={p === "Standard" || p === d.need?.plan ? "primary" : "secondary"} loading={busy}
-                          onClick={() => f.submit({ plan: p }, { method: "post" })}>{`Choose ${p}`}</s-button>
+                          onClick={() => buy(p)}>{current ? "Renew now" : `Choose ${p}`}</s-button>
                       )}
+                      {current && !covered && p !== "Free" && <div className="per">{`Adds ${durationLabel(info.days)}${info.messages === null ? "" : ` and ${info.messages.toLocaleString()} messages`} to what you have left`}</div>}
                     </th>
                   );
                 })}
@@ -237,6 +255,14 @@ export default function Plan() {
             </div>
           </Card>
         )}
+
+        <s-modal id="change-plan" heading={`Change to ${pick ?? ""}?`}>
+          <s-paragraph>
+            {`Your ${d.plan} plan still runs${d.endsAt ? ` until ${dayLabel(d.endsAt, true)}` : ""}${d.limit ? ` with ${Math.max(0, d.limit - d.used).toLocaleString()} messages left` : ""}. ${pick ?? "The new plan"} starts today${pick ? ` and lasts ${durationLabel(d.catalog[pick].days)}` : ""}; what is left of ${d.plan} is not carried over or refunded.`}
+          </s-paragraph>
+          <s-button slot="primary-action" variant="primary" commandFor="change-plan" command="--hide" onClick={() => pick && buy(pick)}>{`Continue with ${pick ?? ""}`}</s-button>
+          <s-button slot="secondary-actions" commandFor="change-plan" command="--hide">{`Keep ${d.plan}`}</s-button>
+        </s-modal>
 
         <p className="small faint">Plans are paid through Shopify and appear on your Shopify bill. WhatsApp conversation fees are billed separately by Meta, based on template category and country.</p>
       </Mfs>

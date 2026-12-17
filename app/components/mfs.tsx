@@ -186,8 +186,8 @@ export const Kpis = ({ children, three }: { children: ReactNode; three?: boolean
   <section className="card"><div className={`kpis${three ? " k3" : ""}`}>{children}</div></section>
 );
 
-export function Kpi(props: { label: string; value: ReactNode; detail?: ReactNode; hero?: boolean; meter?: number }) {
-  const m = props.meter;
+export function Kpi(props: { label: string; value: ReactNode; detail?: ReactNode; hero?: boolean; meter?: number; goal?: boolean }) {
+  const m = props.meter; // used-up share (turns red when full), or progress towards a goal
   // Long values (money with currency) stay at the normal size so they don't wrap.
   const hero = props.hero && !(typeof props.value === "string" && props.value.length > 9);
   return (
@@ -195,7 +195,7 @@ export function Kpi(props: { label: string; value: ReactNode; detail?: ReactNode
       <div className="kpi-l">{props.label}</div>
       <div className="kpi-v">{props.value}</div>
       {m != null && (
-        <div className={`meter${m >= 100 ? " full" : m >= 80 ? " warn" : ""}`}><span style={{ width: `${Math.min(100, Math.max(2, m))}%` }} /></div>
+        <div className={`meter${props.goal ? "" : m >= 100 ? " full" : m >= 80 ? " warn" : ""}`}><span style={{ width: `${Math.min(100, Math.max(2, m))}%` }} /></div>
       )}
       {props.detail && <div className="kpi-d">{props.detail}</div>}
     </div>

@@ -3,7 +3,7 @@ import type { LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import { getSettings } from "../lib/core/settings.server";
-import { TEMPLATES, type TemplateKey } from "../lib/whatsapp/templates";
+import { styledTemplate, type TemplateKey } from "../lib/whatsapp/templates";
 import { getShopName } from "../lib/shopify/shop.server";
 import { Bubble, Phone, fill, useT } from "../components/admin";
 import { PageHead, Section } from "../components/mfs";
@@ -12,13 +12,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { session, admin } = await authenticate.admin(request);
   const [storeName, settings] = await Promise.all([getShopName(session.shop, admin), getSettings(session.shop)]);
   // Confirmation and COD messages follow the chosen message style.
-  const style = settings.messageStyle === "friendly" ? "" : `_${settings.messageStyle}`;
-  const pick = (k: TemplateKey) => {
-    const base = (TEMPLATES[`${k}${style}` as TemplateKey] ?? TEMPLATES[k]) as { body: string; quickReplies?: readonly string[] };
-    return { body: base.body, buttons: [...(base.quickReplies ?? [])] };
-  };
   const keys: TemplateKey[] = ["order_confirmation", "cod_order_verification", "order_shipped", "review_request", "cart_reminder", "cart_reminder_discount"];
-  const t = Object.fromEntries(keys.map((k) => [k, pick(k)])) as Record<string, { body: string; buttons: string[] }>;
+  const t = Object.fromEntries(keys.map((k) => [k, styledTemplate(k, settings.messageStyle)])) as Record<string, { body: string; buttons: string[] }>;
   return { storeName, t };
 };
 

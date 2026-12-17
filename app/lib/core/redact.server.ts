@@ -1,4 +1,5 @@
 import db from "../../db.server";
+import { disconnectOwn } from "../whatsapp/ownMeta.server";
 
 /**
  * Deletes everything the app stores for a shop (shop/redact, or the ops console's manual redaction).
@@ -7,6 +8,7 @@ import db from "../../db.server";
  * the dates and counters, so a reinstall doesn't restart the free trial or the free AI questions.
  */
 export async function redactShop(shop: string) {
+  await disconnectOwn(shop); // also tells Meta to stop sending this number's events here
   await db.$transaction([
     db.campaignOrder.deleteMany({ where: { shop } }),
     db.shopApiKey.deleteMany({ where: { shop } }),
@@ -26,7 +28,6 @@ export async function redactShop(shop: string) {
     db.aiDigest.deleteMany({ where: { shop } }),
     db.aiWallet.updateMany({ where: { shop }, data: { apiKeyEnc: null, provider: null } }),
     db.billingPlan.updateMany({ where: { shop }, data: { city: null, quality: null, subscriptionId: null } }),
-    db.wabaConnection.deleteMany({ where: { shop } }),
     db.session.deleteMany({ where: { shop } }),
   ]);
 }

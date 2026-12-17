@@ -3,6 +3,12 @@
 import db from "../../db.server";
 import { setWhatsAppConsent } from "../shopify/shopifyOrders.server";
 
+/** The customer's last word to us was STOP (or they were unsubscribed). */
+export async function optedOut(shop: string, phone: string) {
+  const last = await db.consentLog.findFirst({ where: { shop, phone }, orderBy: { createdAt: "desc" } });
+  return last?.event === "opt_out";
+}
+
 /** May we send Marketing templates (campaigns, cart reminders) to this number? */
 export async function canMarket(shop: string, phone: string, shopifyState?: string | null) {
   if (shopifyState === "UNSUBSCRIBED") return false;
@@ -12,9 +18,9 @@ export async function canMarket(shop: string, phone: string, shopifyState?: stri
 }
 
 /** Checkbox ticked at checkout: log it and mark the customer subscribed in Shopify. */
-export async function recordCheckoutOptIn(shop: string, phone: string, customerId: string | null, orderId: string, copyShown: string | null) {
+export async function recordCheckoutOptIn(shop: string, phone: string, customerId: string | null, orderId: string, orderName: string, copyShown: string | null) {
   const dup = await db.consentLog.findFirst({ where: { shop, phone, orderId, event: "opt_in" } });
   if (dup) return;
-  await db.consentLog.create({ data: { shop, phone, customerId, orderId, event: "opt_in", source: "checkout", channel: "whatsapp", copyShown, sourceUrl: `https://${shop}/checkout` } });
+  await db.consentLog.create({ data: { shop, phone, customerId, orderId, orderName, event: "opt_in", source: "checkout", channel: "whatsapp", copyShown, sourceUrl: `https://${shop}/checkout` } });
   if (customerId) await setWhatsAppConsent(shop, customerId, "SUBSCRIBED");
 }
