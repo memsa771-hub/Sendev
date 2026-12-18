@@ -19,27 +19,25 @@ Everything to paste into **Partner Dashboard → Apps → Sendev → Distributio
 
 ## 2. Listing text
 
-**Tagline (max 70 characters)**
-> Confirm orders and verify COD on WhatsApp. Recover carts automatically.
+No prices, plan names, statistics or guarantees in these fields; Shopify rejects them.
 
-**Introduction (max 100 characters)**
-> Cut fake cash-on-delivery orders and keep customers informed with automatic WhatsApp messages.
+**App introduction (max 100 characters)**
+> Confirm cash-on-delivery orders on WhatsApp before you ship, and keep customers informed.
 
-**Details**
-> Sendev sends your customers WhatsApp messages through Meta's official WhatsApp Cloud API, with no QR code and no phone that has to stay online. Connect your own WhatsApp Business number so customers see your store's name, or start straight away on our shared number.
->
-> When an order comes in, the customer gets a WhatsApp confirmation. Cash-on-delivery customers confirm or cancel with one tap, and the order is tagged in Shopify (Confirmed, Cancelled, Agent needed). On paid plans, customers who don't reply get a reminder. Unanswered orders can be cancelled automatically, so you don't ship parcels that will be refused.
->
-> Shipping updates go out when you fulfil an order. Shoppers who signed up for WhatsApp offers get abandoned-cart reminders with optional single-use discount codes (Basic and up), and you can send campaigns to Shopify customer segments (Standard and up). The sign-up checkbox at checkout needs Shopify Plus.
->
-> Every plan has a message log, an inbox and AI Command (questions about your store in plain language). Advanced analytics come with Business.
+**App details (max 500 characters)**
+> Sendev sends order messages on WhatsApp through Meta's official Cloud API. Cash-on-delivery customers confirm or cancel with one tap, and the Shopify order is tagged for you. Orders nobody confirms can be cancelled automatically, so you don't ship parcels that get refused. Customers hear from you when the order ships. Shoppers who signed up for offers can get cart reminders and campaigns. Connect your own WhatsApp number, or start on our shared one. Replies arrive in an inbox inside Shopify.
 
-**Key features (max 5, 80 characters each)**
-1. WhatsApp order confirmation for every order, sent within seconds
-2. One-tap COD verification that tags or cancels the Shopify order
+**Features (max 5, 80 characters each)**
+1. One-tap WhatsApp confirmation for cash-on-delivery orders
+2. Orders tagged or cancelled in Shopify from the customer's reply
 3. Reminders and auto-cancel for COD orders nobody confirms
-4. Abandoned-cart reminders and campaigns to customers who opted in
-5. Your own WhatsApp number, message log, inbox and AI Command
+4. Cart reminders and campaigns for customers who signed up for offers
+5. Team inbox for customer replies, with your own WhatsApp number
+
+**App card subtitle**
+> Confirm COD orders on WhatsApp before you ship
+
+**Search terms (max 5):** whatsapp, cash on delivery, order confirmation, abandoned cart, cod verification
 
 ## 3. Pricing (must match the in-app plans exactly)
 
@@ -52,16 +50,16 @@ Billing: Shopify one-time app charges through the Billing API. Each plan lasts a
 | Standard | $10 one-time | 30 days | 5,000 | + self-service, review requests, campaigns, audit export, 5 inbox seats |
 | Business | $25 one-time | 90 days | Unlimited | + advanced analytics, weekly AI digest, unlimited seats |
 
-## 4. Screenshots (1600 × 900, 3–6 images, no browser frame or personal data)
+## 4. Screenshots (1600 × 900, 3–6 images, no browser frame, personal data or prices)
 
-1. Dashboard: WhatsApp status, KPIs and message log
-2. Orders & COD: settings with the customer preview phone
-3. WhatsApp conversation: COD message with Confirm / Cancel / Talk to agent and the reply
-4. Campaigns: create campaign with preview
-5. Analytics: WhatsApp & COD tab
-6. Plan & billing: the four plans
+1. Dashboard
+2. Orders & COD with the message preview
+3. Cart recovery
+4. Create campaign
+5. Analytics: WhatsApp & COD
+6. Customer self-service
 
-Use the QA development store with test customers only.
+Plus one 1600 × 900 feature image. Use a development store with test customers only.
 
 ## 5. Protected customer data request (Partner Dashboard → API access)
 
