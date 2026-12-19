@@ -14,5 +14,9 @@
 	reverse_proxy app:3000 {
 		# One address, the real visitor's: used by the admin console's allowlist and sign-in lockout.
 		header_up X-Forwarded-For {client_ip}
+		# While the app restarts (a deploy takes about 10 seconds), hold requests and retry instead of failing.
+		# A failed page inside Shopify admin shows as "refused to connect".
+		lb_try_duration 30s
+		lb_try_interval 250ms
 	}
 }
