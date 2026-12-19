@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.4.1] — 2026-12-19
+
+### Fixed
+- **Campaigns and cart reminders reach customers whose phone is only on their address.** Many COD customers have no phone on their Shopify profile, only on the shipping address; they were left out even after tapping "Yes, send offers". The address phone is now used, and our opt-in log decides.
+- **"Yes, send offers" and STOP now show in Shopify for these customers.** Shopify stores the WhatsApp offers status on the customer's phone, so a customer without one first gets the number they messaged from.
+- Embedded Signup launch code matches Meta's v4 (v2/v3 were retired on 15 October 2026).
+
 ## [1.4.0] — 2026-12-19
 
 Customers can sign up for offers on WhatsApp, merchants can stop a campaign while it sends, and connecting WhatsApp is one click once Meta Embedded Signup is configured.

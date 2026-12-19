@@ -129,6 +129,17 @@ export async function setWhatsAppConsentFor(shop: string, phone: string, state: 
   return true;
 }
 
+/** Puts this phone on a customer who has none, so Shopify can store their WhatsApp offers status. False if Shopify refused. */
+export async function addCustomerPhone(shop: string, customerId: string, phone: string) {
+  const d = await gql<{ customerUpdate: { userErrors: UserError[] } | null }>(
+    shop,
+    `#graphql
+    mutation AddPhone($input: CustomerInput!) { customerUpdate(input: $input) { userErrors { message } } }`,
+    { input: { id: customerId, phone: `+${phone}` } },
+  );
+  return Boolean(d?.customerUpdate && !d.customerUpdate.userErrors.length);
+}
+
 export function unsubscribeWhatsApp(shop: string, phone: string) {
   return setWhatsAppConsentFor(shop, phone, "UNSUBSCRIBED");
 }
@@ -153,6 +164,7 @@ export function setWhatsAppConsent(shop: string, customerId: string, state: "SUB
 
 type Money = { shopMoney: { amount: string; currencyCode: string } };
 type ConsentPhone = { phoneNumber: string; whatsAppMarketingConsent: { state: string } } | null;
+type AddressPhone = { phone: string | null; countryCodeV2: string | null } | null;
 
 export type AbandonedCheckout = {
   id: string;
@@ -162,7 +174,7 @@ export type AbandonedCheckout = {
   completedAt: string | null;
   totalPriceSet: Money;
   lineItems: { nodes: { title: string; quantity: number }[] };
-  customer: { id: string; firstName: string | null; defaultPhoneNumber: ConsentPhone } | null;
+  customer: { id: string; firstName: string | null; defaultPhoneNumber: ConsentPhone; defaultAddress: AddressPhone } | null;
 };
 
 type CheckoutPage = { abandonedCheckouts: { nodes: AbandonedCheckout[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } };
@@ -182,7 +194,7 @@ export async function recentAbandonedCheckouts(shop: string, since: Date) {
             id abandonedCheckoutUrl createdAt updatedAt completedAt
             totalPriceSet { shopMoney { amount currencyCode } }
             lineItems(first: 3) { nodes { title quantity } }
-            customer { id firstName defaultPhoneNumber { phoneNumber whatsAppMarketingConsent { state } } }
+            customer { id firstName defaultPhoneNumber { phoneNumber whatsAppMarketingConsent { state } } defaultAddress { phone countryCodeV2 } }
           }
         }
       }`,
@@ -222,7 +234,7 @@ export async function createCustomerDiscount(shop: string, customerId: string, c
 
 // ---- Segments (campaigns) ----
 
-export type SegmentMember = { id: string; firstName: string | null; defaultPhoneNumber: ConsentPhone };
+export type SegmentMember = { id: string; firstName: string | null; defaultPhoneNumber: ConsentPhone; defaultAddress: AddressPhone };
 
 export async function segmentMembersPage(shop: string, segmentId: string, after: string | null) {
   const d = await gql<{
@@ -233,7 +245,7 @@ export async function segmentMembersPage(shop: string, segmentId: string, after:
     query Members($segmentId: ID!, $after: String) {
       customerSegmentMembers(segmentId: $segmentId, first: 250, after: $after) {
         totalCount
-        edges { node { id firstName defaultPhoneNumber { phoneNumber whatsAppMarketingConsent { state } } } }
+        edges { node { id firstName defaultPhoneNumber { phoneNumber whatsAppMarketingConsent { state } } defaultAddress { phone countryCodeV2 } } }
         pageInfo { hasNextPage endCursor }
       }
     }`,

@@ -12,6 +12,22 @@ export function normalizePhone(raw: string | null | undefined, country?: string 
 }
 
 /**
+ * A customer's WhatsApp number for offers, with Shopify's offers status for it. Many COD customers only have a
+ * phone on their address, not on their profile: that number is used then, with no Shopify status (our own
+ * opt-in log decides).
+ */
+export function marketingPhone(
+  c: {
+    defaultPhoneNumber: { phoneNumber: string; whatsAppMarketingConsent: { state: string } } | null;
+    defaultAddress?: { phone: string | null; countryCodeV2: string | null } | null;
+  } | null | undefined,
+) {
+  const own = normalizePhone(c?.defaultPhoneNumber?.phoneNumber);
+  if (own) return { phone: own, state: c?.defaultPhoneNumber?.whatsAppMarketingConsent.state ?? null };
+  return { phone: normalizePhone(c?.defaultAddress?.phone, c?.defaultAddress?.countryCodeV2), state: null };
+}
+
+/**
  * WhatsApp writes some countries' numbers with or without an extra digit: Mexico 52 / 521, Argentina 54 / 549,
  * Brazil with or without the 9 after the area code. All forms of one number, the given one first.
  */

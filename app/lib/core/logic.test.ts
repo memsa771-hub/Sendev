@@ -18,6 +18,7 @@ import {
   OPT_OUT,
   OPT_IN,
   phoneForms,
+  marketingPhone,
 } from "./logic.ts";
 
 const H = 3_600_000;
@@ -267,4 +268,12 @@ test("cartHours: merchant delays, else platform defaults; 48 on step 3 means def
   const now = new Date("2026-01-10T00:00:00Z");
   const at = new Date(now.getTime() - 30 * 3_600_000);
   assert.equal(cartDue({ stepsDone: 1, abandonedAt: at }, [true, true, true], now, [3, 36, 96]), null);
+});
+
+test("marketingPhone: profile phone first, else the address phone without a Shopify status", () => {
+  const consent = (state: string) => ({ phoneNumber: "+923001234567", whatsAppMarketingConsent: { state } });
+  assert.deepEqual(marketingPhone({ defaultPhoneNumber: consent("SUBSCRIBED"), defaultAddress: { phone: "03009999999", countryCodeV2: "PK" } }), { phone: "923001234567", state: "SUBSCRIBED" });
+  assert.deepEqual(marketingPhone({ defaultPhoneNumber: null, defaultAddress: { phone: "0300 1234567", countryCodeV2: "PK" } }), { phone: "923001234567", state: null });
+  assert.deepEqual(marketingPhone({ defaultPhoneNumber: null, defaultAddress: null }), { phone: null, state: null });
+  assert.deepEqual(marketingPhone(null), { phone: null, state: null });
 });

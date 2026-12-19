@@ -3,7 +3,7 @@
 import db from "../../db.server";
 import { unauthenticated } from "../../shopify.server";
 import { getConnection } from "../whatsapp/config.server";
-import { buildTemplateMessage, buttonPayload, cartDue, cartHours, discountCode, formatMoney, normalizePhone } from "../core/logic";
+import { buildTemplateMessage, buttonPayload, cartDue, cartHours, discountCode, formatMoney, marketingPhone } from "../core/logic";
 import { enqueue, PRIORITY, processQueue } from "../whatsapp/queue.server";
 import { getSettings } from "../core/settings.server";
 import { getShopName } from "../shopify/shop.server";
@@ -90,10 +90,8 @@ async function cartRecoveryForShop(shop: string, now: Date) {
   if (errors.length) throw new Error(errors.slice(0, 3).join("; "));
 
   async function oneCheckout(co: (typeof checkouts)[number]) {
-    const phone = normalizePhone(co.customer?.defaultPhoneNumber?.phoneNumber);
-    const reachable = Boolean(
-      co.customer && phone && (await canMarket(shop, phone, co.customer.defaultPhoneNumber?.whatsAppMarketingConsent.state)),
-    );
+    const { phone, state } = marketingPhone(co.customer);
+    const reachable = Boolean(co.customer && phone && (await canMarket(shop, phone, state)));
     const total = co.totalPriceSet.shopMoney;
     let row = await db.checkout.upsert({
       where: { id: co.id },
@@ -269,10 +267,10 @@ async function queueCampaign(c: { id: string; shop: string; segmentId: string; l
     if (!page) throw new Error("Could not read the segment from Shopify");
     const rows = [];
     for (const m of page.nodes) {
-      const phone = normalizePhone(m.defaultPhoneNumber?.phoneNumber);
+      const { phone, state } = marketingPhone(m);
       if (!phone || seen.has(phone)) continue;
       // Customers without WhatsApp marketing consent are left out automatically.
-      if (!(await canMarket(c.shop, phone, m.defaultPhoneNumber?.whatsAppMarketingConsent.state))) continue;
+      if (!(await canMarket(c.shop, phone, state))) continue;
       if (room <= 0) {
         leftOut = true;
         break;

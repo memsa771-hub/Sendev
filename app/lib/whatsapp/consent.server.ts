@@ -3,7 +3,7 @@
 import db from "../../db.server";
 import { normalizePhone } from "../core/logic";
 import { logJob } from "../core/platform.server";
-import { orderCustomer, setWhatsAppConsent, setWhatsAppConsentFor } from "../shopify/shopifyOrders.server";
+import { addCustomerPhone, orderCustomer, setWhatsAppConsent, setWhatsAppConsentFor } from "../shopify/shopifyOrders.server";
 
 /** The customer's last word to us was STOP (or they were unsubscribed). */
 export async function optedOut(shop: string, phone: string) {
@@ -28,7 +28,8 @@ async function customerFor(shop: string, orderId: string | null, phone: string) 
   const c = await orderCustomer(shop, orderId).catch(() => null);
   if (!c) return null;
   const same = normalizePhone(c.phone) === phone;
-  return { id: same ? c.id : null, state: same ? c.state : null };
+  // A customer with no phone of their own (COD buyers often only have one on the address) can be given this one.
+  return { id: same || !c.phone ? c.id : null, state: same ? c.state : null, needsPhone: !c.phone };
 }
 
 /** canMarket for a message about an order: Shopify's status of the order's customer counts too (same number only). */
@@ -72,7 +73,20 @@ export async function recordWhatsAppOptIn(shop: string, phone: string, source: "
   await db.consentLog.create({
     data: { shop, phone, customerId: o.customer?.id ?? null, orderId: o.orderId, orderName: o.orderName, event: "opt_in", source, channel: "whatsapp", copyShown },
   });
-  await setWhatsAppConsentFor(shop, phone, "SUBSCRIBED", o.customer?.id).catch(logShopifyFailure(shop));
+  await syncShopify(shop, phone, "SUBSCRIBED", o.customer).catch(logShopifyFailure(shop));
+}
+
+/**
+ * Mirrors a WhatsApp opt-in or STOP on the Shopify customer. Shopify keeps the status on the customer's phone,
+ * so a customer without one first gets the number they messaged us from.
+ */
+async function syncShopify(shop: string, phone: string, state: "SUBSCRIBED" | "UNSUBSCRIBED", c: { id: string | null; needsPhone: boolean } | null) {
+  if (c?.id && c.needsPhone) {
+    if (!(await addCustomerPhone(shop, c.id, phone))) throw new Error("Shopify didn't accept the phone number for this customer");
+    await setWhatsAppConsent(shop, c.id, state);
+    return;
+  }
+  await setWhatsAppConsentFor(shop, phone, state, c?.id);
 }
 
 /** STOP: no more offers. Our own record and queue first: they must hold even when Shopify can't be reached. */
@@ -84,7 +98,7 @@ export async function recordWhatsAppOptOut(shop: string, phone: string) {
   });
   await db.checkout.updateMany({ where: { shop, phone, status: "open" }, data: { status: "skipped" } });
   const o = await latestOrder(shop, phone);
-  await setWhatsAppConsentFor(shop, phone, "UNSUBSCRIBED", o.customer?.id).catch(logShopifyFailure(shop));
+  await syncShopify(shop, phone, "UNSUBSCRIBED", o.customer).catch(logShopifyFailure(shop));
 }
 
 /**
