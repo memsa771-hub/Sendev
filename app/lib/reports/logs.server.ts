@@ -121,6 +121,7 @@ function typeLabel(m: Row, campaigns: { id: string; name: string }[], rules: { i
   if (m.type === "order_delivered") return "Delivered (old)";
   if (m.type === "delivery_delay") return "Delivery delay (old)";
   if (m.type === "review_request") return "Review request";
+  if (m.type === "follow_up") return "Inbox follow-up";
   if (m.type.startsWith("cart_")) return `Cart reminder ${m.type.slice(5)}`;
   if (m.type.startsWith("campaign:")) return `Campaign: ${campaigns.find((c) => c.id === m.type.slice(9))?.name ?? "deleted"}`;
   if (m.type.startsWith("rule:")) return `Rule: ${rules.find((r) => r.id === m.type.slice(5))?.name ?? "deleted"}`;

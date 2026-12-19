@@ -2,7 +2,7 @@
 import db from "../../db.server";
 import { approvedTemplate } from "../whatsapp/library.server";
 import { fillParams } from "../whatsapp/library";
-import { canMarket } from "../whatsapp/consent.server";
+import { canMarketOrder } from "../whatsapp/consent.server";
 import { isCodOrder } from "../core/logic";
 import { PRIORITY, processQueue } from "../whatsapp/queue.server";
 import { gql, tagOrder } from "../shopify/shopifyOrders.server";
@@ -100,7 +100,8 @@ async function runRule(shop: string, r: Awaited<ReturnType<typeof db.automationR
       });
       return;
     }
-    const optedIn = !marketing || (await canMarket(shop, o.phone));
+    // Signed up in Shopify (Subscribed) or with us (checkout checkbox, WhatsApp), and no STOP since.
+    const optedIn = !marketing || (await canMarketOrder(shop, o.phone, o.orderId));
     await db.message.create({
       data: {
         shop, orderId: o.orderId, orderName: o.orderName, type, priority: PRIORITY.shipping, toPhone: o.phone, customerName: o.customerName,

@@ -16,6 +16,7 @@ import {
   discountCode,
   parseSelfServiceId,
   OPT_OUT,
+  OPT_IN,
   phoneForms,
 } from "./logic.ts";
 
@@ -31,6 +32,11 @@ test("phoneForms: the two ways WhatsApp writes Mexican, Argentine and Brazilian 
     assert.deepEqual(phoneForms(a), [a, b]);
     assert.deepEqual(phoneForms(b), [b, a]);
   }
+});
+
+test("OPT_IN: plain start requests only", () => {
+  for (const s of ["START", " start. ", "Subscribe", "unstop", "opt in", "Start offers", "subscribe me please"]) assert.ok(OPT_IN.test(s), s);
+  for (const s of ["start my order", "when does it start?", "stop", "I want to start a return"]) assert.ok(!OPT_IN.test(s), s);
 });
 
 test("OPT_OUT: plain stop requests only, never a question about an order", () => {

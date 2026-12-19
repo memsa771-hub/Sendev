@@ -121,7 +121,9 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<Result> =
 const TONE: Record<string, Tone> = { APPROVED: "yes", PENDING: "hold", IN_APPEAL: "hold", REJECTED: "no", FAILED: "no", PAUSED: "no", DISABLED: "no" };
 const STATUS: Record<string, string> = { APPROVED: "Approved", PENDING: "In review", IN_APPEAL: "In review", REJECTED: "Rejected", FAILED: "Not sent", PAUSED: "Paused", DISABLED: "Disabled" };
 
-const blank = { title: "", category: "MARKETING", language: "en", body: "", vars: [] as TemplateVar[], example: [] as string[], buttons: [] as string[], footer: "" };
+/** Offers get a one-tap way out: tapping it works exactly like replying STOP. */
+const STOP_BUTTON = "Stop promotions";
+const blank = { title: "", category: "MARKETING", language: "en", body: "", vars: [] as TemplateVar[], example: [] as string[], buttons: [STOP_BUTTON], footer: "" };
 
 export default function OpsTemplates() {
   const { rows, role, accounts, app, appRows } = useLoaderData<typeof loader>();
@@ -197,7 +199,14 @@ export default function OpsTemplates() {
             {form.title && <span className="small faint mono">Meta name: {templateName(form.title)}</span>}</label>
           <div className="grid g2e">
             <label className="field"><span className="label">Type</span>
-              <select className="select" value={form.category} disabled={ro} onChange={(e) => setForm({ ...form, category: e.target.value })}>
+              <select className="select" value={form.category} disabled={ro} onChange={(e) => {
+                const category = e.target.value;
+                // Offers start with the Stop promotions button; updates about an order don't need it.
+                const buttons = category === "MARKETING"
+                  ? (form.buttons.includes(STOP_BUTTON) || form.buttons.length >= 3 ? form.buttons : [...form.buttons, STOP_BUTTON])
+                  : form.buttons.filter((x) => x !== STOP_BUTTON);
+                setForm({ ...form, category, buttons });
+              }}>
                 <option value="MARKETING">Offer (marketing: sales, new products)</option>
                 <option value="UTILITY">Update (about an order)</option>
               </select></label>
@@ -231,6 +240,7 @@ export default function OpsTemplates() {
           ))}
 
           <div className="field"><span className="label">Quick-reply buttons (optional, up to 3)</span>
+            {form.category === "MARKETING" && <span className="small faint">Keep “{STOP_BUTTON}” on offers: customers who tap it are unsubscribed straight away, like replying STOP. An easy way out keeps the number&apos;s quality rating high.</span>}
             {form.buttons.map((x, i) => (
               <div key={i} className="row">
                 <input className="input" value={x} maxLength={25} disabled={ro} aria-label={`Button ${i + 1}`}

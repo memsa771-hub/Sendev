@@ -24,14 +24,14 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 };
 
 const STATUS: Record<string, [BadgeTone, string]> = {
-  scheduled: ["info", "Scheduled"], sending: ["hold", "Sending"], sent: ["yes", "Sent"], failed: ["no", "Failed"], cancelled: ["", "Cancelled"],
+  scheduled: ["info", "Scheduled"], sending: ["hold", "Sending"], sent: ["yes", "Sent"], failed: ["no", "Failed"], stopped: ["", "Stopped"], cancelled: ["", "Cancelled"],
 };
 
 export default function Campaigns() {
   const t = useT();
   const { campaigns, locked, currency } = useLoaderData<typeof loader>();
   const navigate = useNavigate();
-  const done = campaigns.filter((c) => c.status === "sent" || c.status === "sending");
+  const done = campaigns.filter((c) => c.status === "sent" || c.status === "sending" || c.status === "stopped");
   const sent = done.reduce((a, c) => a + c.sent, 0);
   const read = done.reduce((a, c) => a + c.read, 0);
   const revenue = campaigns.reduce((a, c) => a + (c.revenue ?? 0), 0);

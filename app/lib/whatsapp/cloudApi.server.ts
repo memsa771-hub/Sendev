@@ -75,6 +75,20 @@ export function sendText(conn: Connection, to: string, text: string) {
   return sendMessage(conn, { messaging_product: "whatsapp", to, type: "text", text: { body: text } });
 }
 
+/** Up to 3 reply buttons (title max 20 chars); only inside the 24h window. */
+export function sendButtons(conn: Connection, to: string, text: string, buttons: { id: string; title: string }[]) {
+  return sendMessage(conn, {
+    messaging_product: "whatsapp",
+    to,
+    type: "interactive",
+    interactive: {
+      type: "button",
+      body: { text },
+      action: { buttons: buttons.slice(0, 3).map((b) => ({ type: "reply", reply: { id: b.id, title: b.title.slice(0, 20) } })) },
+    },
+  });
+}
+
 /** Menu of up to 10 choices (title max 24 chars); also only inside the 24h window. */
 export function sendList(conn: Connection, to: string, text: string, button: string, rows: { id: string; title: string }[]) {
   return sendMessage(conn, {

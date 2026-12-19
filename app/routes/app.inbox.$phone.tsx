@@ -11,6 +11,7 @@ import { getSettings } from "../lib/core/settings.server";
 import { getConnection } from "../lib/whatsapp/config.server";
 import { sendMessage } from "../lib/whatsapp/cloudApi.server";
 import { buildTemplateMessage } from "../lib/core/logic";
+import { PRIORITY } from "../lib/whatsapp/queue.server";
 import { getShopName, getShopTimezone } from "../lib/shopify/shop.server";
 import { resolveTemplate } from "../lib/whatsapp/appTemplates.server";
 import { TEMPLATES } from "../lib/whatsapp/templates";
@@ -73,6 +74,10 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
       const t = await resolveTemplate(shop, "follow_up");
       const wamid = await sendMessage(conn, buildTemplateMessage(phone, t.name, t.language, params_, []));
       await db.chatMessage.create({ data: { shop, phone, direction: "out", text: fill(TEMPLATES.follow_up.body, params_), author: staff, wamid, status: "sent" } });
+      // A template Meta charges for: shown in the Message log and counted in the plan's messages, like every other.
+      await db.message.create({
+        data: { shop, orderId: null, orderName: m?.orderName ?? null, type: "follow_up", priority: PRIORITY.confirmation, toPhone: phone, customerName: m?.customerName ?? null, templateName: t.name, language: t.language, params: JSON.stringify(params_), status: "sent", wamid, sentAt: new Date(), firstSentAt: new Date() },
+      });
       return { ok: true, message: "Template sent" };
     } catch (e) {
       return { ok: false, message: `Meta: ${(e as Error).message}` };

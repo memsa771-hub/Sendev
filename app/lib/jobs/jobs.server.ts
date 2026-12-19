@@ -8,6 +8,7 @@ import { enqueue, PRIORITY, processQueue } from "../whatsapp/queue.server";
 import { getSettings } from "../core/settings.server";
 import { getShopName } from "../shopify/shop.server";
 import { canMarket } from "../whatsapp/consent.server";
+import { cancelUnsent } from "./campaigns.server";
 import { getCatalog, logJob } from "../core/platform.server";
 import { lastInboundAt, sendChat, WINDOW_MS } from "../whatsapp/inbox.server";
 import { TEMPLATES } from "../whatsapp/templates";
@@ -241,7 +242,8 @@ export async function runCampaigns(now = new Date()) {
     } catch (e) {
       console.error(`[campaign] ${c.id}`, e);
       const error = e instanceof Response ? "Shopify didn't respond. Please create the campaign again." : String((e as Error)?.message ?? e);
-      await db.campaign.update({ where: { id: c.id }, data: { status: "failed", error } });
+      // Only a campaign still sending can fail: one the merchant stopped meanwhile stays stopped.
+      await db.campaign.updateMany({ where: { id: c.id, status: "sending" }, data: { status: "failed", error } });
       await logJob("campaign", false, `${c.shop}: ${error}`);
     }
   }
@@ -293,6 +295,11 @@ async function queueCampaign(c: { id: string; shop: string; segmentId: string; l
       );
     }
     if (rows.length) await db.message.createMany({ data: rows, skipDuplicates: true });
+    // Stopped by the merchant while recipients were still being added: undo this page and add no more.
+    if ((await db.campaign.findUnique({ where: { id: c.id }, select: { status: true } }))?.status !== "sending") {
+      await cancelUnsent(c.shop, c.id);
+      break;
+    }
     if (!page.pageInfo.hasNextPage || leftOut) break;
     after = page.pageInfo.endCursor;
   }

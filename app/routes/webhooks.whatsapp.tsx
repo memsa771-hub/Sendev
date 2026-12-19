@@ -12,6 +12,7 @@ import { runOrderAction } from "../lib/shopify/orderActions.server";
 import { parseButtonPayload, phoneForms, verifyMetaSignature, type ReplyAction } from "../lib/core/logic";
 import { handleCustomerMessage, type Inbound } from "../lib/whatsapp/selfService.server";
 import { recordInbound, sendChat } from "../lib/whatsapp/inbox.server";
+import { askForOffers } from "../lib/whatsapp/offers.server";
 import { onTemplateStatus } from "../lib/whatsapp/appTemplates.server";
 import { logJob } from "../lib/core/platform.server";
 
@@ -215,6 +216,9 @@ async function handleInbound(m: NonNullable<Value["messages"]>[number], phoneNum
     const link = await paymentLink(msg.shop, msg.orderId);
     if (link) await sendChat(msg.shop, conn, msg.toPhone, `Prefer to pay now and skip cash on delivery? You can pay securely here: ${link}`);
   }
+  // Once per customer: "Would you like to get offers here?" (Yes / No thanks). Stores without Shopify Plus have
+  // no checkout checkbox, so this is how their customers sign up for campaigns and cart reminders.
+  if (action === "confirm") await askForOffers(msg.shop, conn, msg.toPhone, msg.orderId);
   // Happy customer: review link and a few products.
   if (action === "good") {
     const lines = settings.reviewUrl ? [`We'd love a review: ${settings.reviewUrl}`] : [];

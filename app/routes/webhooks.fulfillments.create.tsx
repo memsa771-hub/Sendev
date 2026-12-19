@@ -1,7 +1,7 @@
 import type { ActionFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { enqueue, processQueue, PRIORITY } from "../lib/whatsapp/queue.server";
+import { enqueue, INVALID_PHONE, processQueue, PRIORITY } from "../lib/whatsapp/queue.server";
 import { getShopName } from "../lib/shopify/shop.server";
 import { fulfilledRuleOrder, runRules } from "../lib/jobs/automation.server";
 import { getSettings } from "../lib/core/settings.server";
@@ -19,7 +19,8 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   const confirmation = await db.message.findFirst({
     where: { shop, orderId, type: { in: ["order_confirmation", "cod_order_verification"] } },
   });
-  if (!confirmation) return new Response();
+  // No confirmation, or only a Failed record because the order's phone number isn't valid: nothing to send to.
+  if (!confirmation || (confirmation.status === "failed" && confirmation.lastError === INVALID_PHONE)) return new Response();
 
   const storeName = await getShopName(shop, admin);
   await enqueue({

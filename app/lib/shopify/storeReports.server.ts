@@ -112,7 +112,7 @@ export async function storeReports(admin: Admin, shop: string, days: number) {
   const returning = [...customers.values()].filter((c) => c.ever > c.orders).length;
   const fresh = customers.size - returning;
 
-  // Top-3 product comparison on four 0-100 scores (higher is always better).
+  // Top-3 product comparison on four 0-100 scores. Higher is better for sales, replies and kept; COD share is a risk signal.
   const best = top(products, (q) => q, 10).map(([title, quantity]) => ({ title, quantity }));
   const top3 = best.slice(0, 3);
   const ids = current.map((o) => o.id);

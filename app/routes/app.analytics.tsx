@@ -226,7 +226,7 @@ export default function Analytics() {
                   series={[{ name: `Last ${d.days} days`, values: d.health.map((h) => h.value) }, { name: "Previous period", values: d.prevHealth.map((h) => h.value), previous: true }]} />
                 <ul className="an-notes">
                   <li><b>Delivered</b> and <b>Read</b>: share of messages WhatsApp accepted that reached the phone, and that were opened.</li>
-                  <li><b>COD replies</b>: share of COD orders where the customer answered. <b>COD confirmed</b>: confirmed out of those answered.</li>
+                  <li><b>COD replies</b>: share of COD orders where the customer answered. <b>COD confirmed</b>: confirmed out of COD orders with a result (confirmed, cancelled, talk to agent, or no reply in time). Orders still waiting are left out.</li>
                   <li><b>Carts recovered</b>: abandoned carts bought after a reminder. <b>Offer sign-ups</b>: orders whose customer signed up for WhatsApp offers.</li>
                 </ul>
               </Card>

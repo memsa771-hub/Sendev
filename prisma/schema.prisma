@@ -52,6 +52,7 @@ model ShopSettings {
   confirmEnabled   Boolean @default(true)  // send any confirmation at all
   codVerify        Boolean @default(true)  // COD orders get Yes/No buttons
   thankYouReply    Boolean @default(true)  // answer "Confirm order" with a thank-you message
+  askOffers        Boolean @default(true)  // after "Confirm order", ask once whether the customer wants offers on WhatsApp
   cancelOnNo       Boolean @default(true)  // "No, cancel" reply cancels the order in Shopify
   cancelAfterHours Int     @default(24)    // no reply → tag "No reply" + cancel; 0 = never
   retries          Int     @default(1)     // reminders before giving up
@@ -191,7 +192,7 @@ model Campaign {
   libraryTemplateId String?
   customValues String   @default("[]") // JSON, one per "custom" variable of the template
   sendAt       DateTime
-  status       String   @default("scheduled") // scheduled | sending | sent | cancelled | failed
+  status       String   @default("scheduled") // scheduled | sending | sent | stopped | cancelled | failed
   recipients   Int      @default(0)
   revenue      Float    @default(0)
   error        String?
@@ -222,6 +223,7 @@ model Chat {
   data        String?   // JSON for the step in progress
   assignedTo  String?
   menuSentAt  DateTime?
+  offersAskedAt DateTime? // when we asked "Do you want offers on WhatsApp?"; asked once per customer
   updatedAt   DateTime  @updatedAt
 }
 
@@ -285,7 +287,7 @@ model ConsentLog {
   phone      String
   customerId String?
   event      String   // opt_in | opt_out
-  source     String   // checkout | whatsapp_stop | shopify
+  source     String   // checkout | whatsapp_button | whatsapp_start | whatsapp_stop | shopify
   channel    String   @default("whatsapp")
   copyShown  String?
   sourceUrl  String?

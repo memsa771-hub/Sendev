@@ -100,7 +100,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     { key: "cod", title: "Choose how orders are confirmed", desc: "Cash-on-delivery customers confirm or cancel with one tap, so you don't ship orders nobody wants. Pick what happens when they cancel or don't answer.", done: done.has(STEP_COD), href: "/app/cod", cta: "Review" },
     // The checkout checkbox needs Shopify Plus (development stores can try it too).
     ...(plan.plus || plan.dev
-      ? [{ key: "checkout", title: "Ask customers at checkout if they want WhatsApp offers", desc: "Cart reminders and campaigns may only go to customers who agreed. Add the “Send me offers on WhatsApp” checkbox in the checkout editor.", done: done.has(STEP_CHECKOUT), href: "admin:/settings/checkout/editor", cta: "Open checkout editor" }]
+      ? [{ key: "checkout", title: "Ask customers at checkout if they want WhatsApp offers", desc: "Cart reminders and campaigns may only go to customers who agreed. Add the “Send me offers on WhatsApp” checkbox in the checkout editor. Customers can also sign up on WhatsApp after confirming an order.", done: done.has(STEP_CHECKOUT), href: "admin:/settings/checkout/editor", cta: "Open checkout editor" }]
       : []),
     ...(planInfo.devStore || planInfo.override
       ? []
@@ -352,7 +352,7 @@ export default function Dashboard() {
                 <CodBar b={d.kpis.breakdown} />
               </Metric>
               <Metric icon="shield" label="Unwanted orders stopped" value={d.kpis.stopped.toLocaleString()} tone="no">
-                {d.kpis.decided ? `${d.kpis.stoppedPct}% of answered COD orders, cancelled before shipping` : "COD orders cancelled before shipping"}
+                {d.kpis.decided ? `${d.kpis.stoppedPct}% of COD orders with a result, cancelled before shipping` : "COD orders cancelled before shipping"}
               </Metric>
               <Metric icon="cart" label="Cart revenue recovered" value={d.kpis.recovered} tone="info">
                 {`${d.kpis.recoveredCarts} cart${d.kpis.recoveredCarts === 1 ? "" : "s"} recovered`}

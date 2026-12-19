@@ -94,18 +94,43 @@ export async function addOrderRequest(shop: string, id: string, kind: keyof type
 
 // ---- Customers / consent ----
 
-/** "STOP" reply: sets the customer's WhatsApp marketing consent to UNSUBSCRIBED in Shopify. */
-export async function unsubscribeWhatsApp(shop: string, phone: string) {
+/**
+ * The order's customer, their default phone and that phone's WhatsApp offers status in Shopify (null when the order
+ * has no customer). The status belongs to that phone only, which may not be the number the order was messaged on.
+ */
+export async function orderCustomer(shop: string, orderId: string) {
+  const d = await gql<{ order: { customer: { id: string; defaultPhoneNumber: { phoneNumber: string | null; whatsAppMarketingConsent: { state: string } | null } | null } | null } | null }>(
+    shop,
+    `#graphql
+    query OrderCustomer($id: ID!) {
+      order(id: $id) { customer { id defaultPhoneNumber { phoneNumber whatsAppMarketingConsent { state } } } }
+    }`,
+    { id: orderId },
+  );
+  const c = d?.order?.customer;
+  return c ? { id: c.id, phone: c.defaultPhoneNumber?.phoneNumber ?? null, state: c.defaultPhoneNumber?.whatsAppMarketingConsent?.state ?? null } : null;
+}
+
+async function customerIdByPhone(shop: string, phone: string) {
   const d = await gql<{ customers: { nodes: { id: string }[] } }>(
     shop,
     `#graphql
     query CustomerByPhone($q: String!) { customers(first: 1, query: $q) { nodes { id } } }`,
     { q: `phone:+${phone}` },
   );
-  const id = d?.customers.nodes[0]?.id;
+  return d?.customers.nodes[0]?.id ?? null;
+}
+
+/** Sets the WhatsApp offers status of the customer with this phone (or of `customerId`). False when there is no such customer. */
+export async function setWhatsAppConsentFor(shop: string, phone: string, state: "SUBSCRIBED" | "UNSUBSCRIBED", customerId?: string | null) {
+  const id = customerId || (await customerIdByPhone(shop, phone));
   if (!id) return false;
-  await setWhatsAppConsent(shop, id, "UNSUBSCRIBED");
+  await setWhatsAppConsent(shop, id, state);
   return true;
+}
+
+export function unsubscribeWhatsApp(shop: string, phone: string) {
+  return setWhatsAppConsentFor(shop, phone, "UNSUBSCRIBED");
 }
 
 export function setWhatsAppConsent(shop: string, customerId: string, state: "SUBSCRIBED" | "UNSUBSCRIBED") {

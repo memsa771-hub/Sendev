@@ -216,6 +216,13 @@ export function discountCode(rand: () => number = Math.random) {
 /** "STOP", "Unsubscribe", "opt out", and button texts such as "Stop promotions". */
 export const OPT_OUT = /^\s*(stop|unsubscribe|opt[\s-]?out)(\s+(all|me|please|promotions?|promos?|offers?|messages?|marketing))*\s*[.!]*\s*$/i;
 
+/** "START", "Subscribe", "unstop": the customer asks to get offers again (WhatsApp's usual words for it). */
+export const OPT_IN = /^\s*(start|subscribe|unstop|opt[\s-]?in)(\s+(again|me|please|promotions?|promos?|offers?|messages?|marketing))*\s*[.!]*\s*$/i;
+
+/** Reply-button ids of the "Do you want offers on WhatsApp?" question. */
+export const OFFERS_YES = "offers:yes";
+export const OFFERS_NO = "offers:no";
+
 /** Interactive reply ids: "ss:<action>:<order gid>". */
 export function parseSelfServiceId(id: string): { action: "return" | "address" | "reorder"; orderId: string } | null {
   const m = /^ss:(return|address|reorder):(gid:\/\/shopify\/Order\/\d+)$/.exec(id);

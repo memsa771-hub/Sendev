@@ -2,6 +2,28 @@
 
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.4.0] — 2026-12-19
+
+Customers can sign up for offers on WhatsApp, merchants can stop a campaign while it sends, and connecting WhatsApp is one click once Meta Embedded Signup is configured.
+
+### Added
+- **"Yes, send offers" question.** After a customer confirms a COD order, they are asked once whether they want offers on WhatsApp ("Yes, send offers" / "No thanks"). Yes logs the opt-in and sets the customer's WhatsApp marketing to Subscribed in Shopify. Can be switched off in Orders & COD.
+- **START keyword.** A customer who replied STOP can reply START to get offers again. Customers who never said STOP get the Yes/No question instead.
+- **Stop campaign.** A campaign that is sending can be stopped; messages not yet sent are cancelled, sent ones stay. The campaign shows as Stopped.
+- **"Stop promotions" button** is added by default to new marketing templates in Ops.
+- **Inbox follow-up templates** now show in the message log.
+
+### Changed
+- **One-click connect.** When META_EMBEDDED_CONFIG_ID is set, Settings → WhatsApp shows only "Connect with Meta"; the manual fields are shown only while Embedded Signup isn't configured. Clear message when the Meta pop-up is blocked or the signup isn't finished.
+- **STOP** also cancels queued campaign, cart and marketing-rule messages for that number.
+- **Marketing consent** is checked for the phone number actually messaged.
+- COD rate wording says it is out of COD orders with a result.
+
+### Fixed
+- The Cost-saving text said campaigns wait; only cart reminders and review requests do.
+- No shipped message is sent when the confirmation failed because the phone number is invalid.
+- A failing campaign could no longer overwrite a stopped one.
+
 ## [1.3.0] — 2026-12-17
 
 Fixes from the third QA report (16 December 2026) and a full review of the app. Merchants now connect their own WhatsApp number first.

@@ -3,7 +3,7 @@ import type { ActionFunctionArgs, ClientActionFunctionArgs, LoaderFunctionArgs }
 import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
-import { campaignStats } from "../lib/jobs/campaigns.server";
+import { campaignStats, stopCampaign } from "../lib/jobs/campaigns.server";
 import { CampaignStatus, MessageStatus, useToast } from "../components/admin";
 import { Empty, Kpi, Kpis, Mfs, PageHead, Section } from "../components/mfs";
 import { guarded, Reconnecting, useLive } from "../components/live";
@@ -37,8 +37,14 @@ export const action = async ({ request, params }: ActionFunctionArgs) => {
     const r = await db.campaign.updateMany({ where: { id: params.id, shop: session.shop, status: "failed" }, data: { status: "scheduled", error: null, sendAt: new Date() } });
     return r.count === 1 ? { message: "Campaign is sending again" } : { message: "Only a failed campaign can be tried again", error: true };
   }
+  // Already sending: customers it hasn't reached yet don't get it.
+  if (form.get("intent") === "stop") {
+    return (await stopCampaign(session.shop, String(params.id)))
+      ? { message: "Campaign stopped. Customers it hadn't reached won't get it." }
+      : { message: "This campaign has nothing left to stop", error: true };
+  }
   const r = await db.campaign.updateMany({ where: { id: params.id, shop: session.shop, status: "scheduled" }, data: { status: "cancelled" } });
-  return r.count === 1 ? { message: "Campaign cancelled" } : { message: "This campaign has already started", error: true };
+  return r.count === 1 ? { message: "Campaign cancelled" } : { message: "This campaign has already started. Use Stop campaign instead.", error: true };
 };
 
 export const clientAction = ({ serverAction }: ClientActionFunctionArgs) => guarded(serverAction);
@@ -66,6 +72,9 @@ export default function CampaignDetail() {
       <s-link slot="breadcrumb-actions" href="/app/campaigns">Campaigns</s-link>
       {c.status === "scheduled" && (
         <s-button slot="secondary-actions" tone="critical" commandFor="cancel-modal" command="--show">Cancel campaign</s-button>
+      )}
+      {(c.status === "sending" || (c.status === "sent" && stats.queued > 0)) && (
+        <s-button slot="secondary-actions" tone="critical" commandFor="stop-modal" command="--show">Stop campaign</s-button>
       )}
 
       {lost && <Reconnecting />}
@@ -115,10 +124,11 @@ export default function CampaignDetail() {
             </s-table-body>
           </s-table>
         ) : (
-          <Empty title={{ scheduled: "Not sent yet", sending: "Adding recipients", cancelled: "Campaign cancelled", failed: "Not sent" }[c.status] ?? "No recipients"}>
+          <Empty title={{ scheduled: "Not sent yet", sending: "Adding recipients", stopped: "Campaign stopped", cancelled: "Campaign cancelled", failed: "Not sent" }[c.status] ?? "No recipients"}>
             {{
               scheduled: "Recipients are picked from the segment when the campaign starts, so customers who sign up for offers before then are included.",
               sending: "Customers who signed up for WhatsApp offers are being added. They show up here in a moment.",
+              stopped: "It was stopped before any customer got this message.",
               cancelled: "It was cancelled before it started, so no customer got this message.",
               failed: "No customer got this message. The reason is shown at the top of this page.",
             }[c.status] ?? "No customer in this segment had signed up for WhatsApp offers."}
@@ -126,10 +136,17 @@ export default function CampaignDetail() {
         )}
       </Section>
 
+      <s-modal id="stop-modal" heading="Stop this campaign?">
+        <s-paragraph>Customers it hasn&apos;t reached yet won&apos;t get it. Messages already sent can&apos;t be taken back. A stopped campaign can&apos;t be restarted, but you can create it again.</s-paragraph>
+        <s-button slot="primary-action" variant="primary" tone="critical" commandFor="stop-modal" command="--hide"
+          onClick={() => fetcher.submit({ intent: "stop" }, { method: "post" })}>Stop campaign</s-button>
+        <s-button slot="secondary-actions" commandFor="stop-modal" command="--hide">Keep sending</s-button>
+      </s-modal>
+
       <s-modal id="cancel-modal" heading="Cancel this campaign?">
         <s-paragraph>The campaign won&apos;t be sent. You can create it again at any time.</s-paragraph>
         <s-button slot="primary-action" variant="primary" tone="critical" commandFor="cancel-modal" command="--hide"
-          onClick={() => fetcher.submit({}, { method: "post" })}>Cancel campaign</s-button>
+          onClick={() => fetcher.submit({ intent: "cancel" }, { method: "post" })}>Cancel campaign</s-button>
         <s-button slot="secondary-actions" commandFor="cancel-modal" command="--hide">Keep campaign</s-button>
       </s-modal>
     </s-page>

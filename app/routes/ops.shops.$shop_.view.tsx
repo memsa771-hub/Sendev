@@ -41,7 +41,7 @@ export default function ViewAs() {
       <PageHead eyebrow={<Link className="link" to={`/ops/shops/${encodeURIComponent(d.shop)}`}>← Back to shop</Link>} title={`Viewing ${d.shop}`} lede={`Read-only · ${d.plan} plan · this visit is in the audit log`} />
       <div className="card kpis" style={{ marginBottom: 16 }}>
         <div className="kpi hero"><div className="kpi-l">Messages · 30 days</div><div className="kpi-v">{d.funnel.sent}</div><div className="kpi-d">{d.funnel.deliveryRate}% delivered</div></div>
-        <div className="kpi"><div className="kpi-l">COD confirmed</div><div className="kpi-v">{d.cod.confirmRate}%</div><div className="kpi-d">of {d.cod.decided} answered · {d.cod.waiting} still waiting</div></div>
+        <div className="kpi"><div className="kpi-l">COD confirmed</div><div className="kpi-v">{d.cod.confirmRate}%</div><div className="kpi-d">of {d.cod.decided} with a result · {d.cod.waiting} still waiting</div></div>
         <div className="kpi"><div className="kpi-l">Carts recovered</div><div className="kpi-v">{d.cart.recovered}</div><div className="kpi-d">{d.cart.recoveryRate}% recovery</div></div>
         <div className="kpi"><div className="kpi-l">Chat messages</div><div className="kpi-v">{d.chats}</div></div>
       </div>

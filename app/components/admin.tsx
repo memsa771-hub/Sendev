@@ -141,6 +141,7 @@ export function CampaignStatus({ status, when }: { status: string; when: string 
   if (status === "sending") return <s-badge tone="warning">Sending</s-badge>;
   if (status === "sent") return <s-badge tone="success">Sent</s-badge>;
   if (status === "failed") return <s-badge tone="critical">Failed</s-badge>;
+  if (status === "stopped") return <s-badge>Stopped</s-badge>;
   return <s-badge>Cancelled</s-badge>;
 }
 

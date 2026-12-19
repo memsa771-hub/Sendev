@@ -32,7 +32,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   ]);
   const count = (r: string | null) => week.find((w) => w.reply === r)?._count ?? 0;
   return {
-    s: { confirmEnabled: s.confirmEnabled, codVerify: s.codVerify, thankYouReply: s.thankYouReply, cancelOnNo: s.cancelOnNo, cancelAfterHours: String(s.cancelAfterHours), payLinkOffer: s.payLinkOffer, retries: String(s.retries), retryWaitHours: String(s.retryWaitHours) },
+    s: { confirmEnabled: s.confirmEnabled, codVerify: s.codVerify, thankYouReply: s.thankYouReply, askOffers: s.askOffers, cancelOnNo: s.cancelOnNo, cancelAfterHours: String(s.cancelAfterHours), payLinkOffer: s.payLinkOffer, retries: String(s.retries), retryWaitHours: String(s.retryWaitHours) },
     // A shop keeps its current value even if the platform later removes that option.
     retryOptions: [...new Set([...retryCatalog, s.retries])].sort((a, b) => a - b),
     waitOptions: [...new Set([...waitCatalog, s.retryWaitHours])].sort((a, b) => a - b),
@@ -61,6 +61,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       confirmEnabled: Boolean(b.confirmEnabled),
       codVerify: Boolean(b.codVerify),
       thankYouReply: Boolean(b.thankYouReply),
+      askOffers: Boolean(b.askOffers),
       cancelOnNo: Boolean(b.cancelOnNo),
       payLinkOffer: Boolean(b.payLinkOffer),
       cancelAfterHours: [0, 12, 24, 48].includes(Number(b.cancelAfterHours)) ? Number(b.cancelAfterHours) : 24,
@@ -112,6 +113,9 @@ export default function Cod() {
           <Toggle label="Thank the customer after they confirm" checked={s.thankYouReply} disabled={codOff}
             details="Sends “Thank you! Your order #1001 is confirmed. We will message you when it ships.” Meta doesn't charge for this reply."
             onChange={(e) => set({ thankYouReply: checked(e) })} />
+          <Toggle label="Ask customers if they want offers on WhatsApp" checked={s.askOffers} disabled={codOff}
+            details="After a customer confirms, they're asked once: “Would you like to get offers and news from us here on WhatsApp?” with Yes / No thanks. A Yes signs them up for campaigns and cart reminders, also in Shopify. Customers who already said yes or no, or replied STOP, are never asked. Meta doesn't charge for this question."
+            onChange={(e) => set({ askOffers: checked(e) })} />
           <Toggle label="Cancel the order in Shopify when the customer taps “Cancel order”" checked={s.cancelOnNo} disabled={codOff}
             details="Items are restocked. Shopify doesn't email the customer."
             onChange={(e) => set({ cancelOnNo: checked(e) })} />

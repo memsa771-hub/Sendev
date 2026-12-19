@@ -17,7 +17,7 @@ import { resolveTemplate } from "./appTemplates.server";
 import { getConfig, logJob, runRetention, tracked } from "../core/platform.server";
 import { hasFeature, planStatus, sendingBlocked } from "../billing/plans.server";
 import { lastInboundAt, WINDOW_MS } from "./inbox.server";
-import { canMarket, optedOut } from "./consent.server";
+import { canMarketOrder, optedOut } from "./consent.server";
 
 async function windowOpen(shop: string, phone: string) {
   const last = await lastInboundAt(shop, phone);
@@ -128,8 +128,14 @@ async function sendOne(id: string) {
 
   // Offers: the customer may have replied STOP since the message was queued.
   const offer = isOffer(msg);
-  if (offer && ((await optedOut(msg.shop, msg.toPhone)) || (msg.type.startsWith("rule:") && !msg.sentAt && !(await canMarket(msg.shop, msg.toPhone))))) {
+  if (offer && ((await optedOut(msg.shop, msg.toPhone)) || (msg.type.startsWith("rule:") && !msg.sentAt && !(await canMarketOrder(msg.shop, msg.toPhone, msg.orderId))))) {
     await db.message.update({ where: { id }, data: { status: "cancelled", lastError: "Not sent: the customer opted out of WhatsApp marketing" } });
+    return;
+  }
+
+  // A campaign the merchant stopped: even a message that was mid-send or resent doesn't go out.
+  if (msg.campaignId && (await db.campaign.findUnique({ where: { id: msg.campaignId }, select: { status: true } }))?.status === "stopped") {
+    await db.message.update({ where: { id }, data: { status: "cancelled", lastError: "Not sent: the campaign was stopped" } });
     return;
   }
 
@@ -194,7 +200,11 @@ async function sendOne(id: string) {
   }
 }
 
+/** The reason logged when an order has a phone number that isn't a valid one for its country. */
+export const INVALID_PHONE = "Invalid phone number";
+
 /** Logs a message we could not even try to send (e.g. invalid phone), so it shows as Failed in the log. */
+
 export async function logFailed(input: Omit<EnqueueInput, "dependsOnId"> & { toPhone: string; error: string }) {
   const t = await resolveTemplate(input.shop, input.template);
   const id = randomUUID();

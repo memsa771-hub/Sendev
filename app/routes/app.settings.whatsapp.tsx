@@ -99,7 +99,7 @@ const KIND = {
 
 const NOT_RESPONDING = {
   own: "Meta may be down for a moment, or access to your number was removed. If this stays, disconnect and connect your number with Meta again.",
-  ownApp: "Meta may be down for a moment, or your access token has expired or was revoked. If this stays, create a new permanent token in Meta and enter it under “Connection details” below.",
+  ownApp: "Meta may be down for a moment, or your access token has expired or was revoked. If this stays, disconnect and connect your number again.",
   shared: "Meta may be down for a moment. Our team looks after the shared number, so there is nothing you need to do.",
   none: "",
 };
@@ -135,8 +135,10 @@ export default function WhatsAppConnection() {
   const { kind, sharedAvailable, phone, ids, signup, deliveryPriority, waiting, apiKey, apiUrl } = useLoaderData<typeof loader>();
   const fetcher = useFetcher<typeof action>();
   const toast = useToast();
-  const session = useRef<{ wabaId?: string; phoneNumberId?: string }>({});
+  // What Meta's window reported: the chosen account and number, or how it ended without them.
+  const session = useRef<{ wabaId?: string; phoneNumberId?: string; event?: string }>({});
   const [ready, setReady] = useState(false);
+  const [sdkBlocked, setSdkBlocked] = useState(false); // Meta's sign-in script didn't load (e.g. an ad blocker)
   const [manual, setManual] = useState(false); // the form is open although Meta's sign-up window is available
   const connected = kind !== "none";
   const busy = fetcher.state !== "idle";
@@ -150,7 +152,8 @@ export default function WhatsAppConnection() {
       if (e.origin !== "https://www.facebook.com" && e.origin !== "https://web.facebook.com") return;
       try {
         const d = JSON.parse(e.data);
-        if (d.type === "WA_EMBEDDED_SIGNUP" && d.event === "FINISH") session.current = { wabaId: d.data.waba_id, phoneNumberId: d.data.phone_number_id };
+        if (d.type !== "WA_EMBEDDED_SIGNUP") return;
+        session.current = d.event === "FINISH" ? { wabaId: d.data?.waba_id, phoneNumberId: d.data?.phone_number_id, event: d.event } : { event: d.event };
       } catch {
         /* other Facebook messages are not JSON */
       }
@@ -163,8 +166,13 @@ export default function WhatsAppConnection() {
       (window as unknown as { FB: FB }).FB.init({ appId: signup.appId, autoLogAppEvents: true, xfbml: false, version: signup.version });
       setReady(true);
     };
+    script.onerror = () => setSdkBlocked(true);
     document.body.appendChild(script);
-    return () => window.removeEventListener("message", onMessage);
+    const slow = setTimeout(() => setSdkBlocked((b) => b || !(window as unknown as { FB?: FB }).FB), 15_000);
+    return () => {
+      window.removeEventListener("message", onMessage);
+      clearTimeout(slow);
+    };
   }, [signup]);
 
   useEffect(() => {
@@ -173,13 +181,28 @@ export default function WhatsAppConnection() {
     if (res.connected) setManual(false);
   }, [fetcher.state, fetcher.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const connect = () =>
+  const connect = () => {
+    session.current = {};
     (window as unknown as { FB: FB }).FB.login(
       (r) => {
-        if (r.authResponse?.code) fetcher.submit({ intent: "connect", code: r.authResponse.code, ...session.current }, { method: "post", encType: "application/json" });
+        const code = r.authResponse?.code;
+        if (!code) {
+          if (session.current.event !== "CANCEL") toast("Meta's window closed before the number was connected. Please try again.", true);
+          return;
+        }
+        // Meta reports the chosen number in a separate message, which can arrive just after this callback.
+        const started = Date.now();
+        const finish = () => {
+          const { wabaId, phoneNumberId, event } = session.current;
+          if (wabaId && phoneNumberId) return post({ intent: "connect", code, wabaId, phoneNumberId });
+          if (!event && Date.now() - started < 5_000) return void setTimeout(finish, 250);
+          toast(event === "FINISH_ONLY_WABA" ? "Your business was connected, but no WhatsApp number was chosen. Click Connect with Meta again and add or choose a number." : "Meta didn't report which number you chose. Please try again.", true);
+        };
+        finish();
       },
-      { config_id: signup!.configId, response_type: "code", override_default_response_type: true, extras: { sessionInfoVersion: "3" } },
+      { config_id: signup!.configId, response_type: "code", override_default_response_type: true, extras: { setup: {}, sessionInfoVersion: "3" } },
     );
+  };
 
   const form = <OwnAppForm key={ids?.phoneNumberId ?? "new"} ids={kind === "ownApp" ? ids : null} busy={busy && intent === "connect_app"} result={res} onSubmit={post} />;
 
@@ -213,22 +236,24 @@ export default function WhatsAppConnection() {
             {signup && (
               <>
                 <s-ordered-list>
-                  <s-list-item>Sign in with your Meta Business account in a secure Meta window.</s-list-item>
-                  <s-list-item>Choose your WhatsApp Business number, or register a new one.</s-list-item>
-                  <s-list-item>Meta may ask for business details. Verification unlocks higher daily limits.</s-list-item>
+                  <s-list-item>Click Connect with Meta and sign in with the Facebook account that manages your business.</s-list-item>
+                  <s-list-item>Choose your business and your WhatsApp number, or add a new number. Meta sends it a code to confirm it.</s-list-item>
+                  <s-list-item>That&apos;s all. We set up the rest and send your messages to WhatsApp for approval.</s-list-item>
                 </s-ordered-list>
+                {sdkBlocked && !ready && (
+                  <s-banner tone="warning">Meta&apos;s sign-in didn&apos;t load. Turn off ad blockers or privacy extensions for this page, then reload it.</s-banner>
+                )}
                 <s-stack direction="inline" gap="base" alignItems="center">
                   <s-button variant="primary" disabled={!ready} loading={busy && intent === "connect"} onClick={connect}>Connect with Meta</s-button>
-                  <s-button variant="tertiary" onClick={() => setManual(!manual)}>{manual ? "Hide" : "I have my own Meta app"}</s-button>
                 </s-stack>
+                <s-text color="subdued">The number can&apos;t stay active in the WhatsApp phone app at the same time. Add a payment method in Meta, or WhatsApp can&apos;t start conversations for you.</s-text>
               </>
             )}
             {!signup && kind === "shared" && !manual && (
               <s-stack direction="inline"><s-button onClick={() => setManual(true)}>Connect my own number</s-button></s-stack>
             )}
-            {(manual || (!signup && kind === "none")) && (
+            {!signup && (manual || kind === "none") && (
               <>
-                {signup && <s-divider />}
                 <s-ordered-list>
                   <s-list-item>Open <s-link href="https://developers.facebook.com/apps" target="_blank">Meta for Developers</s-link>, create an app of type Business (or open yours) and add the WhatsApp product.</s-list-item>
                   <s-list-item>Add your phone number there. It can&apos;t be active in the WhatsApp phone app at the same time.</s-list-item>
@@ -243,7 +268,7 @@ export default function WhatsAppConnection() {
         </Section>
       )}
 
-      {kind === "ownApp" && (
+      {kind === "ownApp" && !signup && (
         <Section heading="Connection details" sub="Change these if you made a new token or moved to another number">
           {manual ? form : <s-button onClick={() => setManual(true)}>Update connection details</s-button>}
         </Section>
@@ -261,7 +286,7 @@ export default function WhatsAppConnection() {
       <Section heading="Sending" sub="When messages go out">
         <s-stack gap="base">
           <s-select label="Delivery mode" value={deliveryPriority === "cost" ? "cost" : "normal"} onChange={(e) => post({ intent: "delivery", deliveryPriority: val(e) })}
-            details="Cost-saving waits up to 6 hours with cart reminders and review requests. If the customer writes to you in that time, Meta doesn't charge for the message. Order messages always go out right away.">
+            details="Cost-saving waits up to 6 hours with cart reminders and review requests. If the customer writes to you in that time, Meta doesn't charge for the message. Order messages, campaigns and reminders with a discount code always go out right away.">
             <s-option value="normal">Normal</s-option>
             <s-option value="cost">Cost-saving</s-option>
           </s-select>

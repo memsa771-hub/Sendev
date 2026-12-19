@@ -19,7 +19,7 @@ import { Mfs, PageHead, WHATSAPP_TABS } from "../components/mfs";
 // Conversations with customers are in Inbox.
 const LOG_KEYS = ["range", "from", "to", "order", "receiver", "type", "status", "page"];
 const EVENTS: [string, string][] = [["", "Signed up or unsubscribed"], ["opt_in", "Signed up"], ["opt_out", "Unsubscribed"]];
-const SOURCES: [string, string][] = [["", "Where"], ["checkout", "Checkout checkbox"], ["whatsapp_stop", "Replied STOP on WhatsApp"]];
+const SOURCES: [string, string][] = [["", "Where"], ["checkout", "Checkout checkbox"], ["whatsapp_button", "Tapped “Yes, send offers” on WhatsApp"], ["whatsapp_start", "Replied START on WhatsApp"], ["whatsapp_stop", "Replied STOP on WhatsApp"]];
 const RANGES: [string, string][] = [["", "Date range"], ["today", "Today"], ["yesterday", "Yesterday"], ["7d", "Last 7 days"], ["30d", "Last 30 days"], ["month", "This month"], ["custom", "Custom dates"]];
 const SOURCE_LABEL = Object.fromEntries(SOURCES.filter(([k]) => k));
 const PAGE = 50;
@@ -169,7 +169,7 @@ function OptIns() {
   return (
     <>
       <p className="muted" style={{ margin: "0 0 12px" }}>
-        Who said yes to WhatsApp offers (cart reminders and campaigns), who unsubscribed, and when and where. Order messages don&apos;t need this opt-in. Keep these records as proof of consent.
+        Who said yes to WhatsApp offers (cart reminders and campaigns), who unsubscribed, and when and where. Customers sign up with the checkout checkbox (Shopify Plus), by tapping “Yes, send offers” after confirming an order, or by replying START. They unsubscribe by replying STOP. Order messages don&apos;t need this opt-in. Keep these records as proof of consent.
       </p>
       <form className="logbar" onSubmit={search}>
         <select aria-label="Date range" value={form.range} onChange={set("range")}>{RANGES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>

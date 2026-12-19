@@ -2,7 +2,7 @@ import type { ActionFunctionArgs } from "react-router";
 import { authenticate } from "../shopify.server";
 import { extractOrder, buttonPayload, type OrderPayload } from "../lib/core/logic";
 import { tagOrder } from "../lib/shopify/shopifyOrders.server";
-import { enqueue, logFailed, processQueue, PRIORITY } from "../lib/whatsapp/queue.server";
+import { enqueue, INVALID_PHONE, logFailed, processQueue, PRIORITY } from "../lib/whatsapp/queue.server";
 import { getShopName } from "../lib/shopify/shop.server";
 import { getSettings } from "../lib/core/settings.server";
 import { recordCheckoutOptIn } from "../lib/whatsapp/consent.server";
@@ -59,7 +59,7 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     if (order.rawPhone) {
       await logFailed({
         shop, orderId: order.orderId, orderName: order.orderName, template, priority: PRIORITY.confirmation,
-        toPhone: order.rawPhone, customerName: order.customerName, params, error: "Invalid phone number",
+        toPhone: order.rawPhone, customerName: order.customerName, params, error: INVALID_PHONE,
       });
     }
     return new Response();

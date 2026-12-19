@@ -12,3 +12,22 @@ export async function campaignStats(shop: string, ids: string[]) {
     failed: count(id, ["failed"]),
   });
 }
+
+/**
+ * Stops a campaign that is already sending: customers it hasn't reached yet don't get it. Messages already sent
+ * stay sent. Returns false when there is nothing left to stop.
+ */
+export async function stopCampaign(shop: string, id: string) {
+  const r = await db.campaign.updateMany({ where: { id, shop, status: { in: ["sending", "sent"] } }, data: { status: "stopped" } });
+  if (r.count !== 1) return false;
+  await cancelUnsent(shop, id);
+  // Customers it reached (or was sending to) when it stopped.
+  const recipients = await db.message.count({ where: { shop, campaignId: id, status: { not: "cancelled" } } });
+  await db.campaign.update({ where: { id }, data: { recipients } });
+  return true;
+}
+
+/** Messages of a stopped campaign that haven't gone out yet. */
+export function cancelUnsent(shop: string, id: string) {
+  return db.message.updateMany({ where: { shop, campaignId: id, status: "queued" }, data: { status: "cancelled", lastError: "Not sent: the campaign was stopped" } });
+}

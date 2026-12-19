@@ -1,4 +1,4 @@
-// Customer-initiated chat: STOP opt-out and a self-service menu
+// Customer-initiated chat: STOP / START for offers, and a self-service menu
 // (return, change address, reorder) answered from live Shopify data.
 // Uses WhatsApp list and text messages, which are free inside the 24h window the customer just opened.
 import db from "../../db.server";
@@ -6,8 +6,9 @@ import { getConnection } from "./config.server";
 import { sendList, sendMessage } from "./cloudApi.server";
 import { flowMessage } from "./flows.server";
 import { recordInbound, sendChat } from "./inbox.server";
-import { OPT_OUT, parseSelfServiceId, phoneForms } from "../core/logic";
-import { logJob } from "../core/platform.server";
+import { recordWhatsAppOptOut } from "./consent.server";
+import { answerOffers, startOffers } from "./offers.server";
+import { OFFERS_NO, OFFERS_YES, OPT_IN, OPT_OUT, parseSelfServiceId, phoneForms } from "../core/logic";
 import { hasFeature } from "../billing/plans.server";
 import { getSettings } from "../core/settings.server";
 import {
@@ -15,7 +16,6 @@ import {
   reorderLink,
   requestReturn,
   returnableItems,
-  unsubscribeWhatsApp,
   updateShippingAddress,
   addOrderRequest,
 } from "../shopify/shopifyOrders.server";
@@ -80,19 +80,16 @@ export async function handleCustomerMessage(inbound: Inbound, phoneNumberId?: st
   if (!conn) return;
   const reply = (t: string) => sendChat(shop, conn, m.from, t);
 
-  // STOP: opt out of marketing in Shopify itself (the consent checked before every campaign and cart reminder).
+  // STOP: no more offers (campaigns, cart reminders); order messages still arrive. Works on every plan.
   if (m.type === "text" && OPT_OUT.test(text)) {
-    // Our own record and queue first: they must hold even when Shopify can't be reached.
-    await db.consentLog.create({ data: { shop, phone: m.from, event: "opt_out", source: "whatsapp_stop" } });
-    await db.message.updateMany({
-      where: { shop, toPhone: m.from, status: "queued", OR: [{ type: { startsWith: "campaign:" } }, { type: { startsWith: "cart_" } }, { type: { startsWith: "rule:" }, pricingCategory: "marketing" }] },
-      data: { status: "cancelled", lastError: "Not sent: the customer opted out of WhatsApp marketing" },
-    });
-    await db.checkout.updateMany({ where: { shop, phone: m.from, status: "open" }, data: { status: "skipped" } });
-    await unsubscribeWhatsApp(shop, m.from).catch((e) => logJob("whatsapp_unsubscribe", false, `${shop}: ${(e as Error).message}`));
-    await reply("You're unsubscribed. You won't get offers or cart reminders from us here. Order updates still arrive as usual.");
+    await recordWhatsAppOptOut(shop, m.from);
+    await reply("You're unsubscribed. You won't get offers or cart reminders from us here. Order updates still arrive as usual. Reply START if you change your mind.");
     return;
   }
+  // START: signed up for offers again.
+  if (m.type === "text" && OPT_IN.test(text)) return startOffers(shop, conn, m.from, text);
+  // Answer to "Would you like to get offers on WhatsApp?"
+  if (pickedRow?.id === OFFERS_YES || pickedRow?.id === OFFERS_NO) return answerOffers(shop, conn, m.from, pickedRow.id === OFFERS_YES);
 
   const last = await db.message.findFirst({
     where: { shop, toPhone: m.from, orderId: { startsWith: "gid://shopify/Order/" } },
@@ -101,8 +98,8 @@ export async function handleCustomerMessage(inbound: Inbound, phoneNumberId?: st
   if (!last?.orderId) return; // no order to help with: the message waits in the team inbox
   const chatId = `${shop}:${m.from}`;
   let chat = await db.chat.findUnique({ where: { id: chatId } });
-  // A step left unfinished for 30 minutes, or "menu" / "cancel", starts over with the menu.
-  const restart = m.type === "text" && /^(menu|cancel|start|back|hi|hello|help)$/i.test(text);
+  // A step left unfinished for 30 minutes, or "menu" / "cancel", starts over with the menu. (START signs up for offers.)
+  const restart = m.type === "text" && /^(menu|cancel|back|hi|hello|help)$/i.test(text);
   if (chat?.awaiting && (restart || Date.now() - chat.updatedAt.getTime() > 30 * 60_000)) {
     chat = await db.chat.update({ where: { id: chatId }, data: { awaiting: null, data: null, ...(restart ? { menuSentAt: null } : {}) } });
   } else if (restart && chat?.menuSentAt) {
