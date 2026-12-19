@@ -108,7 +108,11 @@ const NOT_RESPONDING = {
 function OwnAppForm({ ids, busy, result, onSubmit }: { ids: { wabaId: string; phoneNumberId: string } | null; busy: boolean; result?: Result; onSubmit: (b: Record<string, string>) => void }) {
   const [f, setF] = useState({ phoneNumberId: ids?.phoneNumberId ?? "", wabaId: ids?.wabaId ?? "", token: "", secret: "" });
   const err = (k: string) => (result && !result.ok && result.field === k ? result.message : undefined);
-  const set = (k: keyof typeof f) => (e: Event) => setF((x) => ({ ...x, [k]: val(e) }));
+  // Read the value now: the browser clears the event's target after the handler, and React may run the updater later.
+  const set = (k: keyof typeof f) => (e: Event) => {
+    const v = val(e);
+    setF((x) => ({ ...x, [k]: v }));
+  };
   const keep = ids ? "Leave empty to keep the saved one." : undefined;
   const complete = Boolean(f.phoneNumberId.trim() && f.wabaId.trim() && (ids || (f.token.trim() && f.secret.trim())));
   return (

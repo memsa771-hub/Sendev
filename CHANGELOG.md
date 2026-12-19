@@ -8,6 +8,8 @@ All notable changes to this project are documented here. Versions follow [Semant
 - **Campaigns and cart reminders reach customers whose phone is only on their address.** Many COD customers have no phone on their Shopify profile, only on the shipping address; they were left out even after tapping "Yes, send offers". The address phone is now used, and our opt-in log decides.
 - **"Yes, send offers" and STOP now show in Shopify for these customers.** Shopify stores the WhatsApp offers status on the customer's phone, so a customer without one first gets the number they messaged from.
 - Embedded Signup launch code matches Meta's v4 (v2/v3 were retired on 15 October 2026).
+- Typing or pasting into the connection form (for example the WhatsApp Business Account ID) could show "We couldn't load this page".
+- Pages no longer show "refused to connect" while the app restarts during an update; requests wait up to 30 seconds instead.
 
 ## [1.4.0] — 2026-12-19
 
