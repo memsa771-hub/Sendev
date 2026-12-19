@@ -153,7 +153,8 @@ export default function WhatsAppConnection() {
       try {
         const d = JSON.parse(e.data);
         if (d.type !== "WA_EMBEDDED_SIGNUP") return;
-        session.current = d.event === "FINISH" ? { wabaId: d.data?.waba_id, phoneNumberId: d.data?.phone_number_id, event: d.event } : { event: d.event };
+        // Embedded Signup v4: FINISH carries the ids; a customer may also finish without choosing a number.
+        session.current = String(d.event).startsWith("FINISH") ? { wabaId: d.data?.waba_id, phoneNumberId: d.data?.phone_number_id, event: d.event } : { event: d.event };
       } catch {
         /* other Facebook messages are not JSON */
       }
@@ -196,11 +197,11 @@ export default function WhatsAppConnection() {
           const { wabaId, phoneNumberId, event } = session.current;
           if (wabaId && phoneNumberId) return post({ intent: "connect", code, wabaId, phoneNumberId });
           if (!event && Date.now() - started < 5_000) return void setTimeout(finish, 250);
-          toast(event === "FINISH_ONLY_WABA" ? "Your business was connected, but no WhatsApp number was chosen. Click Connect with Meta again and add or choose a number." : "Meta didn't report which number you chose. Please try again.", true);
+          toast(event?.startsWith("FINISH") ? "Your business was connected, but no WhatsApp number was chosen. Click Connect with Meta again and add or choose a number." : "Meta didn't report which number you chose. Please try again.", true);
         };
         finish();
       },
-      { config_id: signup!.configId, response_type: "code", override_default_response_type: true, extras: { setup: {}, sessionInfoVersion: "3" } },
+      { config_id: signup!.configId, response_type: "code", override_default_response_type: true, extras: { setup: {} } },
     );
   };
 
