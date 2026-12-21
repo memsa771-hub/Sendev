@@ -25,14 +25,14 @@ No prices, plan names, statistics or guarantees in these fields; Shopify rejects
 > Confirm cash-on-delivery orders on WhatsApp before you ship, and keep customers informed.
 
 **App details (max 500 characters)**
-> Sendev sends order messages on WhatsApp through Meta's official Cloud API. Cash-on-delivery customers confirm or cancel with one tap, and the Shopify order is tagged for you. Orders nobody confirms can be cancelled automatically, so you don't ship parcels that get refused. Customers hear from you when the order ships. Shoppers who signed up for offers can get cart reminders and campaigns. Connect your own WhatsApp number, or start on our shared one. Replies arrive in an inbox inside Shopify.
+> Sendev sends order messages on WhatsApp through Meta's official Cloud API. Cash-on-delivery customers confirm or cancel with one tap, and the Shopify order is tagged for you. Orders nobody confirms can be cancelled automatically, so you don't ship parcels that get refused. Customers hear from you when the order ships. Shoppers who signed up for offers can get cart reminders and campaigns. Start in one click on our shared WhatsApp number. Replies arrive in an inbox inside Shopify.
 
 **Features (max 5, 80 characters each)**
 1. One-tap WhatsApp confirmation for cash-on-delivery orders
 2. Orders tagged or cancelled in Shopify from the customer's reply
 3. Reminders and auto-cancel for COD orders nobody confirms
 4. Cart reminders and campaigns for customers who signed up for offers
-5. Team inbox for customer replies, with your own WhatsApp number
+5. Team inbox inside Shopify for your customers' WhatsApp replies
 
 **App card subtitle**
 > Confirm COD orders on WhatsApp before you ship
@@ -41,7 +41,7 @@ No prices, plan names, statistics or guarantees in these fields; Shopify rejects
 
 ## 3. Pricing (must match the in-app plans exactly)
 
-Billing: Shopify one-time app charges through the Billing API. Each plan lasts a fixed period and does not renew automatically. With the store's own number, WhatsApp message fees are billed by Meta separately.
+Billing: Shopify one-time app charges through the Billing API. Each plan lasts a fixed period and does not renew automatically.
 
 | Plan | Price | Length | Messages | Includes |
 |---|---|---|---|---|
@@ -77,7 +77,7 @@ Level 2 fields: **name, phone, address**.
 ## 6. Testing instructions for the reviewer
 
 > 1. Install the app on your development store. It opens on the Dashboard; a development store has every feature without a charge.
-> 2. Open **Settings → WhatsApp** and press **Use Sendev's shared number**. No Meta account is needed for the review: messages then arrive from "Sendev". (Merchants normally connect their own number on the same page.)
+> 2. Open **Settings → WhatsApp** and press **Use Sendev's shared number**. No Meta account is needed for the review: messages then arrive from "Sendev".
 > 3. Place a test order with **Cash on delivery** (manual payment) and a customer phone number in international format (for example +1 555 123 4567, a number with WhatsApp). The customer receives a confirmation with Confirm order / Cancel order / Talk to agent. Tap **Confirm order**: within seconds the order gets the tag *Confirmed* in Shopify and the Dashboard message log shows the reply.
 > 4. **Orders & COD** shows the COD settings; **Campaigns**, **Automations**, **Analytics**, **Inbox** and **AI Command** can be opened from the app menu.
 > 5. Plans can be bought from **Settings → Plan & billing** (test charges on development stores).

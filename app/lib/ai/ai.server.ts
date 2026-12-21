@@ -29,7 +29,13 @@ const planText = (cat: Catalog) => PLANS.map((p) => {
   return `- ${p}: ${usd(i.price)} one-time, lasts ${length}, ${i.messages === null ? "unlimited" : i.messages.toLocaleString("en-US")} messages, ${i.seats === null ? "unlimited" : i.seats} inbox seat(s), ${ai}. Adds: ${extra}.`;
 }).join("\n");
 const PLAN_SLOT = "{{PLAN_LINES}}";
-const systemPrompt = async () => CONSTITUTION.replace(PLAN_SLOT, planText(await getPlanCatalog()));
+const SENDER_SLOT = "{{SENDER_LINE}}";
+// Own numbers are connected with Meta's sign-up window, which is available once its configuration ID is set.
+const senderText = () =>
+  process.env.META_EMBEDDED_CONFIG_ID && process.env.META_APP_ID
+    ? "- A new store picks its WhatsApp sender: its own number with Connect with Meta (customers see the store's name; Meta bills its message fees to the merchant's Meta account) or Sendev's shared number (customers see Sendev as the sender; a quick start). It can switch to its own number later."
+    : "- Stores send from Sendev's shared number: one click on Use Sendev's shared number, no Meta account needed. Messages name the store, but customers see Sendev as the sender. Connecting a store's own number isn't available yet.";
+const systemPrompt = async () => CONSTITUTION.replace(PLAN_SLOT, planText(await getPlanCatalog())).replace(SENDER_SLOT, senderText());
 
 const monthStart = (d = new Date()) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
 
@@ -69,10 +75,10 @@ PAGES (left menu inside Shopify admin: Dashboard, Orders & COD with a Cart recov
 - Analytics (a plan feature, see the plan list above): WhatsApp & COD tab (delivery, read, failed, by message type, COD results, cart recovery, opt-ins, campaigns) and Sales, Customers and Products tabs from Shopify; 7, 30 or 60 days.
 - AI Command: this assistant.
 
-- Settings has four entries: WhatsApp (tabs: Connection = connect or disconnect the store's own WhatsApp Business number (Connect with Meta, or the merchant's own Meta app with Phone number ID, WhatsApp Business Account ID, access token and App secret), quality rating, delivery mode Normal / Cost-saving, send waiting messages now, and optional API access that lets another system read message statuses; Offer sign-ups = who signed up for or unsubscribed from WhatsApp offers, when and where); Message templates (read-only: status of the app's own messages, the ready-made templates available for campaigns and automations, and the message style Friendly / Professional / Concise). Merchants cannot write or edit templates: new templates are made and approved by the Sendev team and appear automatically in Campaigns and Automations once WhatsApp approves them; Customer self-service (WhatsApp menu: Start a return, Change address, Order again); Plan & billing. COD reminders and auto-cancel are in Orders & COD. Review requests & cross-sell open from Automations. Report filters (exclude test and cancelled orders) open from Analytics. Conversations with customers are in Inbox. The app's language follows the Shopify admin language.
+- Settings has four entries: WhatsApp (tabs: Connection = turn WhatsApp sending on or off, quality rating, delivery mode Normal / Cost-saving, send waiting messages now, and optional API access that lets another system read message statuses; Offer sign-ups = who signed up for or unsubscribed from WhatsApp offers, when and where); Message templates (read-only: status of the app's own messages, the ready-made templates available for campaigns and automations, and the message style Friendly / Professional / Concise). Merchants cannot write or edit templates: new templates are made and approved by the Sendev team and appear automatically in Campaigns and Automations once WhatsApp approves them; Customer self-service (WhatsApp menu: Start a return, Change address, Order again); Plan & billing. COD reminders and auto-cancel are in Orders & COD. Review requests & cross-sell open from Automations. Report filters (exclude test and cancelled orders) open from Analytics. Conversations with customers are in Inbox. The app's language follows the Shopify admin language.
 
 HOW THINGS WORK:
-- A new store picks its WhatsApp sender once: its own number (customers see the store's name; Meta bills its message fees to the merchant's Meta account) or, where offered, Sendev's shared number (customers see Sendev as the sender; a quick start). It can switch to its own number later. Nothing is sent until a number is chosen. There is no test-message button: to try it, place a test order with your own phone number.
+{{SENDER_LINE}} Nothing is sent until a number is chosen in Settings → WhatsApp. There is no test-message button: to try it, place a test order with your own phone number.
 - A new order triggers a WhatsApp confirmation within seconds. COD orders get Confirm / Cancel / Talk to agent buttons. Confirm tags the order Confirmed; Cancel can cancel and restock it (Cancelled); Talk to agent sends the chat to the Inbox (Agent needed). No reply: reminders, then optional auto-cancel (No reply).
 - Shipping: when the order is fulfilled in Shopify, the customer gets a shipped message right away. The app doesn't send courier tracking, out-for-delivery or delivered messages. A shipping message never goes before its own order's confirmation.
 - Customers who message the store get a menu (Start a return, Change address, Order again); sending MENU starts over; STOP unsubscribes them from marketing.

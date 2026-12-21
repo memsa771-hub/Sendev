@@ -4,7 +4,7 @@ import { useFetcher, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { GRAPH_VERSION, getConnection } from "../lib/whatsapp/config.server";
-import { ConnectError, connectOwnApp, connectWithSignup, disconnectOwn } from "../lib/whatsapp/ownMeta.server";
+import { ConnectError, connectWithSignup, disconnectOwn } from "../lib/whatsapp/ownMeta.server";
 import { useToast, useT, val } from "../components/admin";
 import { guarded } from "../components/live";
 import { dayLabel } from "../components/ui";
@@ -19,7 +19,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const conn = await getConnection(session.shop);
   const phone = conn ? await getPhoneInfo(conn) : null;
   const [own, s, waiting, key] = await Promise.all([
-    db.wabaConnection.findUnique({ where: { shop: session.shop }, select: { appSecret: true } }),
+    db.wabaConnection.findUnique({ where: { shop: session.shop }, select: { shop: true } }),
     getSettings(session.shop),
     db.message.count({ where: waitingWhere(session.shop) }),
     db.shopApiKey.findUnique({ where: { shop: session.shop } }),
@@ -30,18 +30,19 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
     waiting,
     apiKey: key ? { last4: key.last4, graceUntil: key.oldValidUntil && key.oldValidUntil.getTime() > Date.now() ? key.oldValidUntil.toISOString() : null } : null,
     apiUrl: `${(process.env.SHOPIFY_APP_URL || "").replace(/\/$/, "")}/api/v1/messages`,
-    // none = not connected; shared = the app's number; own = connected with Meta's sign-up window; ownApp = the merchant's own Meta app
-    kind: (!conn ? "none" : !own ? "shared" : own.appSecret ? "ownApp" : "own") as "none" | "shared" | "own" | "ownApp",
+    // none = not connected; shared = the app's number; own = the store's own number
+    kind: (!conn ? "none" : own ? "own" : "shared") as "none" | "shared" | "own",
     sharedAvailable: Boolean(WHATSAPP_BUSINESS_ACCOUNT_ID && WHATSAPP_PHONE_NUMBER_ID && WHATSAPP_ACCESS_TOKEN),
     phone,
     // The shared account's ids are nothing a merchant can use.
     ids: conn && own ? { wabaId: conn.wabaId, phoneNumberId: conn.phoneNumberId } : null,
+    // Connecting an own number needs Meta's sign-up window, which works once its configuration ID is set.
     signup: configId && appId ? { appId, configId, version: GRAPH_VERSION } : null,
   };
 };
 
-type Body = { intent: string; code?: string; wabaId?: string; phoneNumberId?: string; token?: string; secret?: string; deliveryPriority?: string };
-type Result = { ok: boolean; message: string; field?: string; key?: string; connected?: boolean };
+type Body = { intent: string; code?: string; wabaId?: string; phoneNumberId?: string; deliveryPriority?: string };
+type Result = { ok: boolean; message: string; key?: string };
 
 export const action = async ({ request }: ActionFunctionArgs): Promise<Result> => {
   const { session } = await authenticate.admin(request);
@@ -66,13 +67,12 @@ export const action = async ({ request }: ActionFunctionArgs): Promise<Result> =
       await updateSettings(shop, { sharedOff: false });
       return { ok: true, message: "Connected. Messages now go out from the shared number." };
     case "connect":
-    case "connect_app":
       try {
-        await (b.intent === "connect" ? connectWithSignup(shop, b) : connectOwnApp(shop, b));
-        return { ok: true, connected: true, message: "Your number is connected. Your messages were sent to WhatsApp for approval." };
+        await connectWithSignup(shop, b);
+        return { ok: true, message: "Your number is connected. Your messages were sent to WhatsApp for approval." };
       } catch (e) {
         if (!(e instanceof ConnectError)) console.error(`[whatsapp] connect ${shop}`, e);
-        return { ok: false, message: e instanceof ConnectError ? e.message : "Something went wrong while connecting. Please try again.", field: e instanceof ConnectError ? e.field : undefined };
+        return { ok: false, message: e instanceof ConnectError ? e.message : "Something went wrong while connecting. Please try again." };
       }
     default:
       return { ok: false, message: "Unknown action" };
@@ -92,47 +92,15 @@ function Quality({ q }: { q?: string }) {
 
 const KIND = {
   own: "Your own number",
-  ownApp: "Your own number, through your own Meta app",
   shared: "Sendev's shared number",
   none: "",
 };
 
 const NOT_RESPONDING = {
   own: "Meta may be down for a moment, or access to your number was removed. If this stays, disconnect and connect your number with Meta again.",
-  ownApp: "Meta may be down for a moment, or your access token has expired or was revoked. If this stays, disconnect and connect your number again.",
   shared: "Meta may be down for a moment. Our team looks after the shared number, so there is nothing you need to do.",
   none: "",
 };
-
-/** The merchant's own Meta app: four values copied from Meta, each checked before anything is saved. */
-function OwnAppForm({ ids, busy, result, onSubmit }: { ids: { wabaId: string; phoneNumberId: string } | null; busy: boolean; result?: Result; onSubmit: (b: Record<string, string>) => void }) {
-  const [f, setF] = useState({ phoneNumberId: ids?.phoneNumberId ?? "", wabaId: ids?.wabaId ?? "", token: "", secret: "" });
-  const err = (k: string) => (result && !result.ok && result.field === k ? result.message : undefined);
-  // Read the value now: the browser clears the event's target after the handler, and React may run the updater later.
-  const set = (k: keyof typeof f) => (e: Event) => {
-    const v = val(e);
-    setF((x) => ({ ...x, [k]: v }));
-  };
-  const keep = ids ? "Leave empty to keep the saved one." : undefined;
-  const complete = Boolean(f.phoneNumberId.trim() && f.wabaId.trim() && (ids || (f.token.trim() && f.secret.trim())));
-  return (
-    <s-stack gap="base">
-      <s-text-field label="Phone number ID" value={f.phoneNumberId} error={err("phoneNumberId")} autocomplete="off" placeholder="e.g. 106540352242922"
-        details="In your Meta app: WhatsApp → API Setup. This is an ID, not the phone number." onInput={set("phoneNumberId")} />
-      <s-text-field label="WhatsApp Business Account ID" value={f.wabaId} error={err("wabaId")} autocomplete="off" placeholder="e.g. 102290129340398"
-        details="On the same page, below the Phone number ID." onInput={set("wabaId")} />
-      <s-password-field label="Permanent access token" value={f.token} error={err("token")} autocomplete="off"
-        details={`${keep ? `${keep} ` : ""}Meta Business Settings → System users → Generate token. Choose your app, expiration “Never”, and the permissions whatsapp_business_messaging and whatsapp_business_management.`} onInput={set("token")} />
-      <s-password-field label="App secret" value={f.secret} error={err("secret")} autocomplete="off"
-        details={`${keep ? `${keep} ` : ""}In your Meta app: App settings → Basic. It proves that replies and delivery reports really come from Meta.`} onInput={set("secret")} />
-      {result && !result.ok && !result.field && <s-banner tone="critical">{result.message}</s-banner>}
-      <s-stack direction="inline" gap="base" alignItems="center">
-        <s-button variant="primary" disabled={!complete} loading={busy} onClick={() => onSubmit({ intent: "connect_app", ...f })}>{ids ? "Save connection details" : "Check and connect"}</s-button>
-      </s-stack>
-      <s-text color="subdued">The token and secret are checked with Meta and stored encrypted. Nobody can read them back from this page.</s-text>
-    </s-stack>
-  );
-}
 
 export default function WhatsAppConnection() {
   const t = useT();
@@ -143,7 +111,6 @@ export default function WhatsAppConnection() {
   const session = useRef<{ wabaId?: string; phoneNumberId?: string; event?: string }>({});
   const [ready, setReady] = useState(false);
   const [sdkBlocked, setSdkBlocked] = useState(false); // Meta's sign-in script didn't load (e.g. an ad blocker)
-  const [manual, setManual] = useState(false); // the form is open although Meta's sign-up window is available
   const connected = kind !== "none";
   const busy = fetcher.state !== "idle";
   const intent = (fetcher.json as Body | undefined)?.intent; // which button is working
@@ -183,7 +150,6 @@ export default function WhatsAppConnection() {
   useEffect(() => {
     if (fetcher.state !== "idle" || !res) return;
     toast(res.message, !res.ok);
-    if (res.connected) setManual(false);
   }, [fetcher.state, fetcher.data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const connect = () => {
@@ -209,8 +175,6 @@ export default function WhatsAppConnection() {
     );
   };
 
-  const form = <OwnAppForm key={ids?.phoneNumberId ?? "new"} ids={kind === "ownApp" ? ids : null} busy={busy && intent === "connect_app"} result={res} onSubmit={post} />;
-
   return (
     <s-page heading={t("WhatsApp")}>
       <PageHead icon="message" title={"WhatsApp"} sub={"The number your store sends from, and who signed up for offers"} tabs={WHATSAPP_TABS} back="/app/settings" />
@@ -232,60 +196,41 @@ export default function WhatsAppConnection() {
         </Section>
       )}
 
-      {(kind === "none" || kind === "shared") && (
+      {signup && kind !== "own" && (
         <Section heading={kind === "shared" ? "Use your own number" : "Connect your own WhatsApp number"}
           sub={kind === "shared"
             ? "You send from Sendev's shared number now. With your own number, customers see your store's name and chat with a number that is yours."
             : "Customers see your store's name, and the number stays yours. Through Meta's official WhatsApp Cloud API, so there is no QR code or linked phone."}>
           <s-stack gap="base">
-            {signup && (
-              <>
-                <s-ordered-list>
-                  <s-list-item>Click Connect with Meta and sign in with the Facebook account that manages your business.</s-list-item>
-                  <s-list-item>Choose your business and your WhatsApp number, or add a new number. Meta sends it a code to confirm it.</s-list-item>
-                  <s-list-item>That&apos;s all. We set up the rest and send your messages to WhatsApp for approval.</s-list-item>
-                </s-ordered-list>
-                {sdkBlocked && !ready && (
-                  <s-banner tone="warning">Meta&apos;s sign-in didn&apos;t load. Turn off ad blockers or privacy extensions for this page, then reload it.</s-banner>
-                )}
-                <s-stack direction="inline" gap="base" alignItems="center">
-                  <s-button variant="primary" disabled={!ready} loading={busy && intent === "connect"} onClick={connect}>Connect with Meta</s-button>
-                </s-stack>
-                <s-text color="subdued">The number can&apos;t stay active in the WhatsApp phone app at the same time. Add a payment method in Meta, or WhatsApp can&apos;t start conversations for you.</s-text>
-              </>
+            <s-ordered-list>
+              <s-list-item>Click Connect with Meta and sign in with the Facebook account that manages your business.</s-list-item>
+              <s-list-item>Choose your business and your WhatsApp number, or add a new number. Meta sends it a code to confirm it.</s-list-item>
+              <s-list-item>That&apos;s all. We set up the rest and send your messages to WhatsApp for approval.</s-list-item>
+            </s-ordered-list>
+            {sdkBlocked && !ready && (
+              <s-banner tone="warning">Meta&apos;s sign-in didn&apos;t load. Turn off ad blockers or privacy extensions for this page, then reload it.</s-banner>
             )}
-            {!signup && kind === "shared" && !manual && (
-              <s-stack direction="inline"><s-button onClick={() => setManual(true)}>Connect my own number</s-button></s-stack>
-            )}
-            {!signup && (manual || kind === "none") && (
-              <>
-                <s-ordered-list>
-                  <s-list-item>Open <s-link href="https://developers.facebook.com/apps" target="_blank">Meta for Developers</s-link>, create an app of type Business (or open yours) and add the WhatsApp product.</s-list-item>
-                  <s-list-item>Add your phone number there. It can&apos;t be active in the WhatsApp phone app at the same time.</s-list-item>
-                  <s-list-item>In <s-link href="https://business.facebook.com/settings/system-users" target="_blank">Meta Business Settings</s-link>, add a payment method and create a system user with a permanent token.</s-list-item>
-                  <s-list-item>Switch the Meta app to Live, then copy the four values into this form. We set up the rest.</s-list-item>
-                </s-ordered-list>
-                {form}
-              </>
-            )}
+            <s-stack direction="inline" gap="base" alignItems="center">
+              <s-button variant="primary" disabled={!ready} loading={busy && intent === "connect"} onClick={connect}>Connect with Meta</s-button>
+            </s-stack>
+            <s-text color="subdued">The number can&apos;t stay active in the WhatsApp phone app at the same time. Add a payment method in Meta, or WhatsApp can&apos;t start conversations for you.</s-text>
             <s-text color="subdued">Meta charges its own WhatsApp message fees to your Meta account, separately from your Sendev plan.</s-text>
           </s-stack>
         </Section>
       )}
 
-      {kind === "ownApp" && !signup && (
-        <Section heading="Connection details" sub="Change these if you made a new token or moved to another number">
-          {manual ? form : <s-button onClick={() => setManual(true)}>Update connection details</s-button>}
+      {kind === "none" && sharedAvailable && (
+        <Section heading={signup ? "No WhatsApp Business number yet?" : "Start sending on WhatsApp"}
+          sub={signup ? "Start now and switch to your own number later. Your settings and history stay." : "One click. You don't need a Meta account or a phone number."}>
+          <s-stack gap="base">
+            <s-paragraph>Your messages go out from Sendev&apos;s verified business number. They name your store, but customers see Sendev as the sender. Customers&apos; replies arrive in your Inbox.</s-paragraph>
+            <s-stack direction="inline"><s-button variant={signup ? "secondary" : "primary"} loading={busy && intent === "use_shared"} onClick={() => post({ intent: "use_shared" })}>Use Sendev&apos;s shared number</s-button></s-stack>
+          </s-stack>
         </Section>
       )}
 
-      {kind === "none" && sharedAvailable && (
-        <Section heading="No WhatsApp Business number yet?" sub="Start now and switch to your own number later. Your settings and history stay.">
-          <s-stack gap="base">
-            <s-paragraph>Your messages go out from Sendev&apos;s verified business number. They name your store, but customers see Sendev as the sender.</s-paragraph>
-            <s-stack direction="inline"><s-button loading={busy && intent === "use_shared"} onClick={() => post({ intent: "use_shared" })}>Use Sendev&apos;s shared number</s-button></s-stack>
-          </s-stack>
-        </Section>
+      {kind === "none" && !signup && !sharedAvailable && (
+        <s-banner tone="warning" heading="WhatsApp can't be connected right now">Please try again later or contact our support team.</s-banner>
       )}
 
       <Section heading="Sending" sub="When messages go out">
@@ -324,7 +269,7 @@ export default function WhatsAppConnection() {
       </s-modal>
 
       <s-modal id="disconnect-modal" heading="Disconnect WhatsApp?">
-        <s-paragraph>{`Messages stop until you connect a number again. Your history and settings stay.${kind === "ownApp" ? " The saved access token and App secret are deleted." : ""}`}</s-paragraph>
+        <s-paragraph>Messages stop until you connect again on this page. Your history and settings stay.</s-paragraph>
         <s-button slot="primary-action" variant="primary" tone="critical" commandFor="disconnect-modal" command="--hide" onClick={() => post({ intent: "disconnect" })}>Disconnect</s-button>
         <s-button slot="secondary-actions" commandFor="disconnect-modal" command="--hide">Cancel</s-button>
       </s-modal>

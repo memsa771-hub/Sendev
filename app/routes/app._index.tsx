@@ -95,8 +95,10 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 
   // --- Setup guide: only steps the merchant can take, each saying what it is good for; ticked automatically ---
   const done = new Set(JSON.parse(settings.setupDone) as number[]);
+  const selfSignup = Boolean(process.env.META_EMBEDDED_CONFIG_ID && process.env.META_APP_ID);
   const steps = [
-    { key: "number", title: "Connect your own WhatsApp number", desc: "You send from Sendev's shared number now. With your own, customers see your store's name and replies come to your number.", done: ownNumber > 0, href: "/app/settings/whatsapp", cta: "Connect number" },
+    // An own number can be connected once Meta's sign-up window is available.
+    ...(selfSignup || ownNumber > 0 ? [{ key: "number", title: "Connect your own WhatsApp number", desc: "You send from Sendev's shared number now. With your own, customers see your store's name and replies come to your number.", done: ownNumber > 0, href: "/app/settings/whatsapp", cta: "Connect number" }] : []),
     { key: "cod", title: "Choose how orders are confirmed", desc: "Cash-on-delivery customers confirm or cancel with one tap, so you don't ship orders nobody wants. Pick what happens when they cancel or don't answer.", done: done.has(STEP_COD), href: "/app/cod", cta: "Review" },
     // The checkout checkbox needs Shopify Plus (development stores can try it too).
     ...(plan.plus || plan.dev
@@ -110,7 +112,7 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   return {
     days,
     connected: !!conn,
-    selfSignup: Boolean(process.env.META_EMBEDDED_CONFIG_ID && process.env.META_APP_ID),
+    selfSignup,
     sharedAvailable: Boolean(process.env.WHATSAPP_PHONE_NUMBER_ID && process.env.WHATSAPP_ACCESS_TOKEN),
     ownNumber: ownNumber > 0,
     phone,
@@ -166,18 +168,17 @@ const CONNECT_STEPS: [string, string][] = [
   ["Connect", "Press Connect with Meta. Your messages are sent to WhatsApp for approval automatically, and go out once approved."],
 ];
 
-/** Without Meta's sign-up window: the merchant connects their own Meta app. */
-const OWN_APP_STEPS: [string, string][] = [
-  ["A Meta app with WhatsApp", "Create a Business app on Meta for Developers and add the WhatsApp product. It's free."],
-  ["Your phone number", "Add it in the Meta app. It must not be active in the WhatsApp phone app at the same time."],
-  ["A payment method and a permanent token", "Both in Meta Business Settings. Meta bills its WhatsApp message fees to you directly, separately from this app's plan."],
-  ["Copy four values into this app", "Phone number ID, WhatsApp Business Account ID, access token and App secret. We check them with Meta and set up the rest."],
+/** Until Meta's sign-up window is available, every store sends from the shared number. */
+const SHARED_STEPS: [string, string][] = [
+  ["Turn on the shared number", "Open WhatsApp settings and press Use Sendev's shared number. You don't need a Meta account."],
+  ["Place a test order", "Use your own phone number. You get the same WhatsApp message your customers will get."],
+  ["You're ready", "New orders are confirmed on WhatsApp by themselves, and customers' replies arrive in your Inbox."],
 ];
 
 function ConnectCard({ selfSignup, shared }: { selfSignup: boolean; shared: boolean }) {
-  const steps = selfSignup ? CONNECT_STEPS : OWN_APP_STEPS;
+  const steps = selfSignup ? CONNECT_STEPS : SHARED_STEPS;
   return (
-    <Card title="Connect your WhatsApp" sub={`${selfSignup ? "Takes about 10 minutes." : "Takes about 20 minutes the first time."} Through Meta's official WhatsApp Cloud API.`}
+    <Card title="Connect your WhatsApp" sub={`Takes about ${selfSignup ? "10 minutes" : "a minute"}. Through Meta's official WhatsApp Cloud API.`}
       action={<s-button variant="primary" href="/app/settings/whatsapp">Connect WhatsApp</s-button>}>
       {steps.map(([title, desc], i) => (
         <div className="stp" key={title}>
@@ -189,7 +190,7 @@ function ConnectCard({ selfSignup, shared }: { selfSignup: boolean; shared: bool
           <span />
         </div>
       ))}
-      {shared && <p className="small faint" style={{ padding: "0 20px 16px", margin: 0 }}>Not ready for this? You can start with Sendev&apos;s shared number and connect your own later.</p>}
+      {selfSignup && shared && <p className="small faint" style={{ padding: "0 20px 16px", margin: 0 }}>Not ready for this? You can start with Sendev&apos;s shared number and connect your own later.</p>}
     </Card>
   );
 }

@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.5.0] — 2026-12-21
+
+Connecting WhatsApp is one click for every store. No IDs, tokens or secrets are typed into the app any more.
+
+### Changed
+- **Stores start on Sendev's shared number** with one button in Settings → WhatsApp. "Connect with Meta" for the store's own number appears by itself once META_EMBEDDED_CONFIG_ID is set.
+- The dashboard setup steps, AI Command answers, README, operations guide and App Store listing text match this.
+- Caddy serves HTTP/1.1 and HTTP/2 only. HTTP/3 (QUIC) towards visitors is a Cloudflare setting; see docs/OPERATIONS.md.
+
+### Removed
+- **The manual connection form** (Phone number ID, WhatsApp Business Account ID, access token, App secret).
+
 ## [1.4.1] — 2026-12-19
 
 ### Fixed

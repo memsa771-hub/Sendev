@@ -75,7 +75,7 @@ flowchart LR
 3. The customer taps a button. Meta sends the reply to `/webhooks/whatsapp`; the app tags or cancels the order in Shopify and records the outcome.
 4. Background jobs in the same process handle reminders, auto-cancel, cart recovery, scheduled campaigns, review requests and the weekly AI digest.
 
-**WhatsApp numbers.** A new store chooses its sender in *Settings → WhatsApp*: its own number, or the platform's shared number (configured in `.env`). Its own number is connected either with the merchant's own Meta app (always available) or with Meta Embedded Signup, which needs Meta Tech Provider approval and `META_EMBEDDED_CONFIG_ID`. When a number is connected, the app submits all templates to that WhatsApp account automatically.
+**WhatsApp numbers.** A new store turns on the platform's shared number (configured in `.env`) with one click in *Settings → WhatsApp*. When `META_EMBEDDED_CONFIG_ID` is set (needs Meta Tech Provider approval), the page also offers *Connect with Meta* (Embedded Signup) to connect the store's own number. The app then submits all templates to that WhatsApp account automatically.
 
 ---
 
