@@ -22,3 +22,7 @@
 		lb_try_interval 250ms
 	}
 }
+
+# Other sites on this server (sendev.org, staging). One file per site in deploy/sites on the server; they are not in
+# git, so updating this app never removes them.
+import /etc/caddy/sites/*.caddy

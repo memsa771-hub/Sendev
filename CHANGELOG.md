@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.5.1] — 2026-12-21
+
+Server setup only; the app itself is unchanged.
+
+### Added
+- **Staging** at stagewa.sendev.org, next to production on the same server: `docker-compose.staging.yml` and `shopify.app.staging.toml`.
+
+### Fixed
+- **Updating the app no longer removes other sites from Caddy.** Each other site (sendev.org, staging) now has its own file in `deploy/sites` on the server, which updates don't touch. Before this, updating the Caddyfile dropped the sendev.org website.
+
 ## [1.5.0] — 2026-12-21
 
 Connecting WhatsApp is one click for every store. No IDs, tokens or secrets are typed into the app any more.

@@ -1,0 +1,9 @@
+# Copy to staging.caddy on the server that also runs staging (docker-compose.staging.yml).
+stagewa.sendev.org {
+	encode gzip
+	reverse_proxy 172.18.0.1:3005 {
+		header_up X-Forwarded-For {client_ip}
+		lb_try_duration 30s
+		lb_try_interval 250ms
+	}
+}

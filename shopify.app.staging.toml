@@ -1,0 +1,56 @@
+# STAGING app. Same as shopify.app.toml except for the client ID, name and addresses; keep the rest in step.
+# Learn more about configuring your app at https://shopify.dev/docs/apps/tools/cli/configuration
+
+client_id = "ec29563a976ac059aa566b120f132610"
+application_url = "https://stagewa.sendev.org"
+embedded = true
+name = "Sendev Smart WA (Staging)"
+
+[access_scopes]
+# read_orders: confirmations; write_orders: tag orders after a WhatsApp reply;
+# read_fulfillments: shipping updates.
+scopes = "read_orders,write_orders,read_fulfillments,read_customers,write_customers,write_discounts,read_products,read_returns,write_returns"
+
+[webhooks]
+api_version = "2026-07"
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app/uninstalled"
+  topics = [ "app/uninstalled" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app/scopes_update"
+  topics = [ "app/scopes_update" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/orders/create"
+  topics = [ "orders/create" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/orders/cancelled"
+  topics = [ "orders/cancelled" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/orders/updated"
+  topics = [ "orders/updated" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/app_purchases_one_time/update"
+  topics = [ "app_purchases_one_time/update" ]
+
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/fulfillments/create"
+  topics = [ "fulfillments/create" ]
+
+  # Mandatory GDPR webhooks
+  [[webhooks.subscriptions]]
+  uri = "/webhooks/compliance"
+  compliance_topics = [ "customers/data_request", "customers/redact", "shop/redact" ]
+
+[auth]
+redirect_urls = [ "https://stagewa.sendev.org/auth/callback", "https://stagewa.sendev.org/auth/shopify/callback", "https://stagewa.sendev.org/api/auth/callback" ]
+
+[build]
+# The app is live on the server: `shopify app dev` must not point it at a tunnel.
+# For local development, link a separate dev app (npm run config:link).
+automatically_update_urls_on_dev = false

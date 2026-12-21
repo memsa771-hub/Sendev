@@ -1,0 +1,13 @@
+# STAGING ONLY (stagewa.sendev.org), next to production on the same server. Production never reads this file.
+# docker compose -p stage_sendev -f docker-compose.yml -f docker-compose.staging.yml up -d --build db app
+services:
+  db:
+    ports: !reset []
+  app:
+    image: stage_sendev-app
+    # Only production's Caddy container can reach it (gateway of the myapp_default network), not the internet.
+    ports: !override
+      - "172.18.0.1:3005:3000"
+  caddy:
+    profiles: !override ["never"]
+    ports: !reset []

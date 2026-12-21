@@ -34,3 +34,6 @@ database.sqlite
 .react-router/
 # Database dumps from the backup container
 /backups
+
+# Other sites served by the same Caddy (server only)
+/deploy/sites/*.caddy

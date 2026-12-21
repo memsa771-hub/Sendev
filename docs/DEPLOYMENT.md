@@ -119,6 +119,27 @@ If `deploy/Caddyfile` changed, also run `docker compose --profile prod up -d --f
 
 Database migrations run automatically when the app container starts (`prisma migrate deploy`). If Shopify configuration changed in the release (scopes, webhooks, extension), also run `npm run deploy` from a developer machine.
 
+### Other sites on the same server
+
+Caddy also serves every file in `deploy/sites/*.caddy`. Put other sites there, one file each, **not** in `deploy/Caddyfile`: updates replace that file, but never touch `deploy/sites`. After a change:
+
+```bash
+docker compose --profile prod exec caddy caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+```
+
+### Staging on the same server
+
+Staging runs in its own folder with its own `.env`, database, Shopify app and Meta app. Its `.env` has `COMPOSE_PROJECT_NAME=stage_sendev`.
+
+```bash
+cd /opt/sendev-staging/SmartOrderConfirmation_Upwork_Faheem
+docker compose -p stage_sendev -f docker-compose.yml -f docker-compose.staging.yml up -d --build db app
+```
+
+First time only: copy `deploy/sites/staging.caddy.example` to `deploy/sites/staging.caddy` in the production folder and reload Caddy, and allow the port from Docker networks with `ufw allow from 172.16.0.0/12 to any port 3005 proto tcp`.
+
+Shopify settings and webhooks for the staging app: `npx shopify app deploy --config staging`.
+
 ---
 
 ## 8. Backups and restore
