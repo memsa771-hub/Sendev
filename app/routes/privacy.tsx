@@ -56,7 +56,18 @@ export default function Privacy() {
         </ul>
 
         <h2>Security</h2>
-        <p>Data is sent over HTTPS. WhatsApp access tokens, Meta App secrets and merchants&apos; AI keys are also encrypted in our database. Access to the database and admin tools is limited to our team.</p>
+        <p>Data is sent over HTTPS. WhatsApp access tokens, Meta App secrets and merchants&apos; AI keys are also encrypted in our database, and database backups are encrypted. Access to the database and admin tools is limited to our team.</p>
+
+        <h2>Data processing terms for merchants</h2>
+        <p>By installing the app, the merchant and Sendev agree to the following for the personal data of the merchant&apos;s customers:</p>
+        <ul>
+          <li>The merchant controls the data. Sendev processes it only to provide the app&apos;s features the merchant switches on, and never for its own purposes, advertising or sale.</li>
+          <li>Only the data listed above is used: the customer&apos;s name, phone number, address and order details. Email addresses are not used.</li>
+          <li>Sendev uses only the service providers listed above, and requires them to protect the data.</li>
+          <li>Access is limited to Sendev staff who need it, with named accounts, and is logged.</li>
+          <li>If a security incident affects the merchant&apos;s data, Sendev tells the merchant without undue delay, and within 72 hours of becoming aware of it.</li>
+          <li>Sendev helps the merchant answer customers&apos; requests to see or delete their data, and deletes the store&apos;s data after the app is uninstalled, as described above.</li>
+        </ul>
 
         <h2>Your rights</h2>
         <p>

@@ -63,24 +63,20 @@ services:
     depends_on:
       - app
 
-  # Daily compressed database dump in ./backups, kept for 14 days. A failed dump never replaces a good one,
-  # is tried again after 10 minutes, and old dumps are only deleted after a new one succeeded.
+  # Daily database dump in ./backups, kept for 14 days, encrypted when BACKUP_PASSPHRASE is set (deploy/backup.sh).
   backup:
-    image: postgres:16-alpine
+    build:
+      context: deploy
+      dockerfile: backup.Dockerfile
+    image: sendev-backup
     restart: unless-stopped
     logging: *logging
     profiles: ["prod"]
     environment:
       PGPASSWORD: ${POSTGRES_PASSWORD:-sendev}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
     volumes:
       - ./backups:/backups
-    entrypoint: >
-      sh -c 'while true; do
-        f=/backups/sendev-$$(date +%F).sql.gz;
-        if pg_dump -h db -U sendev -f /tmp/dump.sql sendev && gzip -c /tmp/dump.sql > $$f.part && mv $$f.part $$f; then
-          find /backups -name "sendev-*.sql.gz" -mtime +14 -delete; echo "backup saved $$f"; wait=86400;
-        else echo "backup FAILED, trying again in 10 minutes" >&2; rm -f $$f.part; wait=600; fi;
-        rm -f /tmp/dump.sql; sleep $$wait; done'
     depends_on:
       db:
         condition: service_healthy

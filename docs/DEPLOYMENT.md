@@ -144,12 +144,12 @@ Shopify settings and webhooks for the staging app: `npx shopify app deploy --con
 
 ## 8. Backups and restore
 
-The `backup` container writes `backups/sendev-YYYY-MM-DD.sql.gz` every day and keeps 14 days. A dump that fails is tried again after 10 minutes and never replaces a good one (`docker compose logs backup`). Copy them off the server regularly (for example with `rsync` or object storage).
+The `backup` container writes one dump a day to `backups/` and keeps 14 days. A dump that fails is tried again after 10 minutes and never replaces a good one (`docker compose --profile prod logs backup`). With `BACKUP_PASSPHRASE` set in `.env` the dumps are encrypted with AES-256 (`sendev-YYYY-MM-DD.sql.gz.enc`); without it they are only compressed (`.sql.gz`) and the log warns. **Keep a copy of the passphrase outside the server**, and copy backups off the server regularly.
 
-Manual backup:
+Manual backup (encrypted):
 
 ```bash
-docker compose exec -T db pg_dump -U sendev sendev | gzip > backups/manual-$(date +%F).sql.gz
+docker compose exec -T db pg_dump -U sendev sendev | gzip | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass env:BACKUP_PASSPHRASE > backups/manual-$(date +%F).sql.gz.enc
 ```
 
 Restore into an **empty** database:
@@ -157,9 +157,11 @@ Restore into an **empty** database:
 ```bash
 docker compose --profile prod stop app
 docker compose exec -T db psql -U sendev -d postgres -c "DROP DATABASE sendev;" -c "CREATE DATABASE sendev OWNER sendev;"
-gunzip -c backups/sendev-YYYY-MM-DD.sql.gz | docker compose exec -T db psql -U sendev sendev
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass env:BACKUP_PASSPHRASE -in backups/sendev-YYYY-MM-DD.sql.gz.enc | gunzip | docker compose exec -T db psql -U sendev sendev
 docker compose --profile prod start app
 ```
+
+(Run the `openssl` commands with `BACKUP_PASSPHRASE` exported in the shell. For an older `.sql.gz` dump, use `gunzip -c file | …`.)
 
 ---
 

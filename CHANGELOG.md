@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.5.3] — 2026-12-28
+
+For the Shopify data protection questions.
+
+### Added
+- **Encrypted backups.** With `BACKUP_PASSPHRASE` in `.env`, the daily database backups are encrypted with AES-256. Restore steps are in docs/DEPLOYMENT.md.
+- **Data processing terms for merchants** on the privacy page: what Sendev may do with customers' data, staff access, and a 72-hour notice after a security incident.
+- **Security incident response policy**: docs/INCIDENT-RESPONSE.md.
+- `robots.txt`, so search engines skip the app's private pages.
+
 ## [1.5.2] — 2026-12-28
 
 ### Changed
