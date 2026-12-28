@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here. Versions follow [Semantic Versioning](https://semver.org).
 
+## [1.5.2] — 2026-12-28
+
+### Changed
+- **The connection form is back.** Until Connect with Meta is set up (META_EMBEDDED_CONFIG_ID), a store can connect its own number in Settings → WhatsApp with Phone number ID, WhatsApp Business Account ID, access token and App secret, or use Sendev's shared number. This is how it worked in 1.4.1.
+
 ## [1.5.1] — 2026-12-21
 
 Server setup only; the app itself is unchanged.

@@ -29,11 +29,11 @@ Roles: **full** can change everything; **read-only** can view (no exports of cus
 | Mode | Who sends | Who pays Meta | How |
 |---|---|---|---|
 | **Shared number** | The platform's number from `.env` | The platform's WhatsApp account | *Settings → WhatsApp → Use Sendev's shared number* |
-| **Store's own number** | The merchant's number and display name | The merchant | *Settings → WhatsApp → Connect with Meta* (Embedded Signup). Shown only once `META_EMBEDDED_CONFIG_ID` is set |
+| **Store's own number** | The merchant's number and display name | The merchant | *Settings → WhatsApp*: the merchant's own Meta app (Phone number ID, WhatsApp Business Account ID, permanent access token, App secret), or *Connect with Meta* (Embedded Signup) |
 
-New stores send nothing until they press one of these buttons. Stores that were already on the shared number stay on it.
+New stores send nothing until they choose one of the two. Stores that were already on the shared number stay on it.
 
-`META_EMBEDDED_CONFIG_ID` requires the Meta app to be approved as a **Tech Provider** (business verification + app review for `whatsapp_business_management` and `whatsapp_business_messaging`). Until then every store uses the shared number. To switch own numbers on, set the ID in `.env` and restart the app; no code change is needed. When a store connects its number, the app submits the app templates and the template library to that WhatsApp account automatically.
+With a merchant's own Meta app, the app checks the four values with Meta, registers the number and points that WhatsApp account's webhook to us; replies are verified with the merchant's App secret. The *Connect with Meta* button appears only when `META_EMBEDDED_CONFIG_ID` is set, which requires the Meta app to be approved as a **Tech Provider** (business verification + app review for `whatsapp_business_management` and `whatsapp_business_messaging`). When a store connects its number, the app submits the app templates and the template library to that WhatsApp account automatically.
 
 Keep an eye on the shared number's **quality rating** (Shops & health). Campaigns are held automatically while the rating is low.
 
